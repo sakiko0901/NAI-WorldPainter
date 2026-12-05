@@ -18,6 +18,7 @@ import 'package:nai_huishi/domain/entities/inpaint_workspace.dart';
 import 'package:nai_huishi/domain/entities/inpaint_source_transparency.dart';
 import 'package:nai_huishi/domain/services/inpaint_rasterizer.dart';
 import 'package:nai_huishi/core/queue/generation_queue.dart';
+import 'package:nai_huishi/core/utils/batch_delay_strategy.dart';
 import 'package:nai_huishi/domain/usecases/save_image.dart';
 import 'package:nai_huishi/core/utils/image_utils.dart';
 import 'package:nai_huishi/presentation/viewmodels/generation_viewmodel.dart';
@@ -321,9 +322,14 @@ enum _GestureKind { none, draw, moveBox, panScene, moveGlobal }
 
 /// 局部重绘工作区（嵌入生成页内的圆角卡片组件）。
 class InpaintWorkspaceCard extends StatefulWidget {
-  const InpaintWorkspaceCard({super.key, this.workspaceHeight});
+  const InpaintWorkspaceCard({
+    super.key,
+    this.workspaceHeight,
+    this.nextBatchDelay,
+  });
 
   final double? workspaceHeight;
+  final BatchDelayProvider? nextBatchDelay;
 
   /// 工作区手势激活中（绘制遮罩/拖框/移动图片/对比拖动）。
   /// 生成页监听它来锁定页面滚动，避免涂抹遮罩时页面跟着移动。
@@ -344,9 +350,14 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
   late final GenerationViewModel _generation;
   late final GenerationQueue _queue;
   late final SaveImageUseCase _saveImage;
+  final CancellableDelay _batchDelay = CancellableDelay();
   final _promptController = TextEditingController();
   final _negativeController = TextEditingController();
   List<CharacterSpec> _characterSnapshot = const [];
+
+  Duration _nextBatchDelay() =>
+      widget.nextBatchDelay?.call() ??
+      BatchDelayStrategy.standard.nextDelay();
 
   String? _sourcePath;
 
@@ -472,6 +483,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
   /// 忽略工作区自己写回的 session 产物（base/mask），避免把方框裁剪图
   /// 误当新图加载造成"图片被裁切"。
   void _onVmChanged() {
+    if (_generation.isBatchCancelling) _batchDelay.cancel();
     final prompt = _generation.inpaintPrompt;
     if (_promptController.text != prompt) {
       _promptController.value = TextEditingValue(
@@ -513,6 +525,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
 
   @override
   void dispose() {
+    _batchDelay.cancel();
     if (sl.isRegistered<AppUpdateInstallGuard>()) {
       sl<AppUpdateInstallGuard>().unregister(this);
       sl<AppUpdateInstallGuard>().unregisterUnsaved(this);
@@ -585,6 +598,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
           _sessionSourcePath = null;
           _sessionMaskPath = null;
           _activeRevision = null;
+          _batchDelay.cancel();
           _busy = false;
           _addingLayer = false;
           _streamMaskBytes = null;
@@ -1275,7 +1289,13 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
           break;
         }
         if (index + 1 < total && !_generation.isBatchCancelling) {
-          await Future<void>.delayed(const Duration(seconds: 1));
+          await _batchDelay.wait(
+            _nextBatchDelay(),
+            isCancelled: () =>
+                _generation.isBatchCancelling ||
+                !mounted ||
+                revision != _activeRevision,
+          );
           if (!mounted || revision != _activeRevision) return false;
         }
       }

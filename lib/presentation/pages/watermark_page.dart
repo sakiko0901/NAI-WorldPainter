@@ -15,6 +15,7 @@ import 'package:nai_huishi/presentation/controllers/watermark_compositor.dart';
 import 'package:nai_huishi/presentation/widgets/api_config_widgets.dart';
 import 'package:nai_huishi/presentation/widgets/floating_toast.dart';
 import 'package:nai_huishi/presentation/widgets/frosted_surface.dart';
+import 'package:nai_huishi/presentation/widgets/studio_popup_menu.dart';
 import 'package:nai_huishi/presentation/widgets/studio_scaffold.dart';
 import 'package:nai_huishi/presentation/widgets/watermark_canvas.dart';
 import 'package:uuid/uuid.dart';
@@ -525,17 +526,20 @@ class _WatermarkPageState extends State<WatermarkPage> {
               onTap: _busy
                   ? null
                   : () => setState(() => _selectedId = _layers[i].id),
-              trailing: PopupMenuButton<String>(
+              trailing: StudioPopupMenuButton<String>(
                 enabled: !_busy,
                 tooltip: '图层操作',
                 onSelected: (action) => _layerAction(i, action),
                 itemBuilder: (_) => [
-                  const PopupMenuItem(value: 'duplicate', child: Text('复制图层')),
+                  const StudioPopupMenuItem(
+                      value: 'duplicate', child: Text('复制图层')),
                   if (i < _layers.length - 1)
-                    const PopupMenuItem(value: 'up', child: Text('上移一层')),
+                    const StudioPopupMenuItem(value: 'up', child: Text('上移一层')),
                   if (i > 0)
-                    const PopupMenuItem(value: 'down', child: Text('下移一层')),
-                  const PopupMenuItem(value: 'delete', child: Text('删除图层')),
+                    const StudioPopupMenuItem(
+                        value: 'down', child: Text('下移一层')),
+                  const StudioPopupMenuItem(
+                      value: 'delete', child: Text('删除图层')),
                 ],
               ),
             ),

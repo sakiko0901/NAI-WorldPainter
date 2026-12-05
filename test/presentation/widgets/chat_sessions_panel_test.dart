@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_huishi/domain/entities/llm_session_search_result.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
 import 'package:nai_huishi/presentation/widgets/llm_chat/chat_sessions_panel.dart';
+import 'package:nai_huishi/presentation/widgets/studio_popup_menu.dart';
 
 import '../../support/session_history_fake.dart';
 
@@ -82,7 +83,7 @@ Future<void> _choose(WidgetTester tester, String id, String label) async {
   await tester.ensureVisible(_menu(id));
   await tester.tap(_menu(id));
   await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(PopupMenuItem<String>, label));
+  await tester.tap(find.widgetWithText(StudioPopupMenuItem<String>, label));
   await tester.pumpAndSettle();
 }
 
@@ -339,7 +340,7 @@ void main() {
     await tester.tap(_menu('old'));
     await tester.pumpAndSettle();
     final pin =
-        tester.getRect(find.widgetWithText(PopupMenuItem<String>, '置顶'));
+        tester.getRect(find.widgetWithText(StudioPopupMenuItem<String>, '置顶'));
     expect(pin.top, greaterThanOrEqualTo(anchor.top));
     expect(pin.left, lessThan(anchor.right));
     expect(find.byIcon(CupertinoIcons.pin), findsOneWidget);

@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart' show NoDefaultCupertinoThemeData;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:nai_huishi/presentation/navigation/studio_page_route.dart';
 
 enum AppearanceMode {
   light,
@@ -228,6 +229,12 @@ ThemeData buildNaiHuishiAppearanceTheme(
   final primary = colors.primary;
   final popupSurface =
       isDark ? colors.surfaceContainerHigh : colors.surfaceContainerLowest;
+  final menuSurface = isDark
+      ? colors.surfaceContainerHigh
+      : (isCoffeePaper ? colors.surfaceContainerLowest : colors.surface);
+  final menuShadow = colors.shadow.withValues(
+    alpha: isCoffeePaper ? 0.12 : (isDark ? 0.28 : 0.14),
+  );
   final modalBarrier =
       isCoffeePaper ? colors.scrim.withValues(alpha: 0.30) : null;
   final popupOutline =
@@ -352,19 +359,51 @@ ThemeData buildNaiHuishiAppearanceTheme(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
     ),
-    popupMenuTheme: useThemedSurfaces
-        ? PopupMenuThemeData(
-            color: popupSurface,
-            surfaceTintColor: Colors.transparent,
-            shadowColor: colors.shadow
-                .withValues(alpha: isCoffeePaper ? 0.12 : 0.20),
-            elevation: isCoffeePaper ? 3 : 4,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: popupOutline,
-            ),
-          )
-        : null,
+    popupMenuTheme: PopupMenuThemeData(
+      color: menuSurface,
+      surfaceTintColor: Colors.transparent,
+      shadowColor: menuShadow,
+      elevation: isCoffeePaper ? 3 : 4,
+      menuPadding: const EdgeInsets.symmetric(vertical: 6),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: glass.border),
+      ),
+    ),
+    menuTheme: MenuThemeData(
+      style: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(menuSurface),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        elevation: WidgetStatePropertyAll(isCoffeePaper ? 3 : 4),
+        shadowColor: WidgetStatePropertyAll(menuShadow),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+        ),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: glass.border),
+          ),
+        ),
+      ),
+    ),
+    menuButtonTheme: MenuButtonThemeData(
+      style: ButtonStyle(
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+      ),
+    ),
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: StudioPageTransitionsBuilder(),
+        TargetPlatform.iOS: StudioPageTransitionsBuilder(),
+        TargetPlatform.windows: StudioPageTransitionsBuilder(),
+        TargetPlatform.linux: StudioPageTransitionsBuilder(),
+        TargetPlatform.macOS: StudioPageTransitionsBuilder(),
+        TargetPlatform.fuchsia: StudioPageTransitionsBuilder(),
+      },
+    ),
     switchTheme: isCoffeePaper
         ? SwitchThemeData(
             thumbColor: WidgetStateProperty.resolveWith((states) {

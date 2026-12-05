@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
 import 'package:nai_huishi/core/services/app_update_install_guard.dart';
 import 'package:nai_huishi/presentation/widgets/frosted_surface.dart';
+import 'package:nai_huishi/presentation/widgets/studio_popup_menu.dart';
 import 'chat_model_menu.dart';
 
 class ChatInputBar extends StatefulWidget {
@@ -769,14 +770,18 @@ class _ChatInputBarState extends State<ChatInputBar>
                             }),
                         icon: const Icon(Icons.close))),
               ]),
-              PopupMenuButton<String>(
-                initialValue: _imagePurposes[index],
+              StudioPopupMenuButton<String>(
                 tooltip: '图片 ${index + 1} 的参考用途',
+                borderRadius: BorderRadius.circular(8),
                 onSelected: (value) =>
                     setState(() => _imagePurposes[index] = value),
                 itemBuilder: (_) => [
                   for (final label in ['综合参考', '角色外观', '画风', '构图', '服饰', '配色'])
-                    PopupMenuItem(value: label, child: Text(label))
+                    StudioPopupMenuItem(
+                      value: label,
+                      selected: label == _imagePurposes[index],
+                      child: Text(label),
+                    ),
                 ],
                 child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 10),

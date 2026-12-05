@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
+import 'package:image_picker/image_picker.dart';
 import 'package:nai_huishi/core/di/injection.dart';
 import 'package:nai_huishi/data/repositories/character_reference_catalog_repository.dart';
 import 'package:nai_huishi/domain/entities/character_reference_asset.dart';
@@ -24,15 +25,19 @@ class _ReferenceFake extends FrontendGenerationFake {
   int get maxVibeReferences => 16;
 
   @override
-  Future<void> addPreciseReference(String path,
-      {String referenceType = 'character&style'}) async {
+  Future<bool> addPreciseReferences(
+    List<String> paths, {
+    String referenceType = 'character&style',
+  }) async {
     referenceMode = ReferenceMode.precise;
     vibeReferences = const [];
     preciseReferences = [
       ...preciseReferences,
-      PreciseReferenceImage(path: path, referenceType: referenceType),
+      for (final path in paths)
+        PreciseReferenceImage(path: path, referenceType: referenceType),
     ];
     notifyListeners();
+    return true;
   }
 }
 
@@ -43,10 +48,15 @@ class _EmptyReferenceCatalog extends CharacterReferenceCatalogRepository {
 
   @override
   Future<List<SavedCharacterReference>> listSaved() async => const [];
+
+  @override
+  Future<CharacterReferenceLibraryOrganization> loadOrganization() async =>
+      const CharacterReferenceLibraryOrganization();
 }
 
 void main() {
-  testWidgets('reference presets open from the workspace and respect switching',
+  testWidgets(
+      'precise reference chooser opens saved presets and imports a batch',
       (tester) async {
     const vibe = CharacterReferenceImage(path: 'current-vibe.png');
     const asset = CharacterReferenceAsset(
@@ -77,17 +87,30 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('生成参数'));
     await tester.pumpAndSettle();
-    const entry = ValueKey('workspace-reference-presets');
-    await tester.ensureVisible(find.byKey(entry));
-    await tester.tap(find.byKey(entry));
+    expect(find.text('参考预设'), findsNothing);
+    final entry = find.text('角色精确参考 · 0/4');
+    await tester.ensureVisible(entry);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(find.text('从相册导入'), findsNothing);
+    final addReference = find.text('添加参考图');
+    await tester.ensureVisible(addReference);
+    await tester.tap(addReference);
+    await tester.pumpAndSettle();
+    expect(find.text('从相册导入'), findsOneWidget);
+    await tester.tap(find.text('从参考预设导入'));
     await tester.pumpAndSettle();
 
     final pageFinder = find.byType(CharacterReferenceLibraryPage);
     expect(pageFinder, findsOneWidget);
     final page = tester.widget<CharacterReferenceLibraryPage>(pageFinder);
-    expect(page.onApplyVibe, isNotNull);
-    final application = page.onApplyPrecise!(
-        const SavedCharacterReference(asset: asset, path: 'saved.png'));
+    expect(page.startOnSaved, isTrue);
+    expect(page.maxPreciseSelection, 4);
+    expect(page.onApplyVibe, isNull);
+    final applySelection = page.onApplyPreciseSelection!;
+    final application = applySelection([
+      const SavedCharacterReference(asset: asset, path: 'saved.png'),
+    ]);
     await tester.pumpAndSettle();
     expect(find.text('切换为角色精确参考？'), findsOneWidget);
     await tester.tap(find.text('取消'));
@@ -110,16 +133,83 @@ void main() {
     });
     final bytes = image.encodePng(image.Image(width: 2, height: 2));
     final saved = File(p.join(root.path, 'saved.png'))..writeAsBytesSync(bytes);
+    final alternativeBytes = image.encodePng(image.Image(width: 3, height: 2));
+    final alternative = File(p.join(root.path, 'alternative.png'))
+      ..writeAsBytesSync(alternativeBytes);
     expect(
-      await tester.runAsync(() => page.onApplyPrecise!(
-          SavedCharacterReference(asset: asset, path: saved.path))),
+      await tester.runAsync(() => applySelection([
+            SavedCharacterReference(asset: asset, path: saved.path),
+            SavedCharacterReference(asset: asset, path: alternative.path),
+          ])),
       isTrue,
     );
     expect(vm.referenceMode, ReferenceMode.precise);
-    expect(vm.preciseReferences.single.referenceType, 'character');
-    expect(vm.preciseReferences.single.path, isNot(saved.path));
+    expect(vm.preciseReferences, hasLength(2));
+    expect(vm.preciseReferences.map((reference) => reference.referenceType),
+        everyElement('character'));
+    expect(vm.preciseReferences.first.path, isNot(saved.path));
+    expect(vm.preciseReferences.last.path, isNot(alternative.path));
     saved.deleteSync();
-    expect(File(vm.preciseReferences.single.path).readAsBytesSync(), bytes);
+    alternative.deleteSync();
+    expect(File(vm.preciseReferences.first.path).readAsBytesSync(), bytes);
+    expect(File(vm.preciseReferences.last.path).readAsBytesSync(),
+        alternativeBytes);
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<CharacterReferenceLibraryPage>(pageFinder)
+            .maxPreciseSelection,
+        2);
+    await expectLater(
+      applySelection(List.filled(
+          3, const SavedCharacterReference(asset: asset, path: 'unused.png'))),
+      throwsStateError,
+    );
+    expect(vm.preciseReferences, hasLength(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('precise reference chooser also opens the device gallery',
+      (tester) async {
+    final vm = _ReferenceFake();
+    sl.registerSingleton<GenerationViewModel>(vm);
+    addTearDown(() async {
+      await sl.reset();
+      vm.dispose();
+    });
+    const channel = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'pickImage');
+      expect(call.arguments['source'], ImageSource.gallery.index);
+      return 'from-gallery.png';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildNaiHuishiAppearanceTheme(AppearanceMode.coffeePaper),
+      home: const GeneratePage(),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('生成参数'));
+    await tester.pumpAndSettle();
+    final entry = find.text('角色精确参考 · 0/4');
+    await tester.ensureVisible(entry);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(find.text('从相册导入'), findsNothing);
+    final addReference = find.text('添加参考图');
+    await tester.ensureVisible(addReference);
+    await tester.tap(addReference);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('从相册导入'));
+    await tester.pumpAndSettle();
+
+    expect(vm.preciseReferences.single.path, 'from-gallery.png');
+    expect(vm.preciseReferences.single.referenceType, 'character&style');
+    expect(find.text('角色精确参考 · 1/4'), findsOneWidget);
+    expect(find.text('Strength · 强度: 1.0'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -209,8 +299,9 @@ void main() {
     ];
     vm.notifyListeners();
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('角色精确参考 · 1/4'));
-    await tester.tap(find.text('角色精确参考 · 1/4'));
+    final expandReferenceSettings = find.text('角色精确参考 · 1/4');
+    await tester.ensureVisible(expandReferenceSettings);
+    await tester.tap(expandReferenceSettings);
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Fidelity · 保真度: 0.4'));
     await tester.pumpAndSettle();
@@ -249,8 +340,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('生成参数'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('角色精确参考 · 1/4'));
-    await tester.tap(find.text('角色精确参考 · 1/4'));
+    final expandReferenceSettings = find.text('角色精确参考 · 1/4');
+    await tester.ensureVisible(expandReferenceSettings);
+    await tester.tap(expandReferenceSettings);
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('precise-prefer-same-outfit')),

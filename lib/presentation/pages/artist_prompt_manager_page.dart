@@ -12,6 +12,7 @@ import 'package:nai_huishi/domain/entities/artist_prompt.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
 import 'package:nai_huishi/presentation/viewmodels/artist_prompt_viewmodel.dart';
 import 'package:nai_huishi/presentation/widgets/floating_toast.dart';
+import 'package:nai_huishi/presentation/widgets/studio_popup_menu.dart';
 
 class ArtistPromptManagerPage extends StatefulWidget {
   const ArtistPromptManagerPage({super.key});
@@ -351,12 +352,15 @@ class _ArtistPromptManagerPageState extends State<ArtistPromptManagerPage> {
       appBar: AppBar(
         title: const Text('画师串管理'),
         actions: [
-          PopupMenuButton<String>(
+          StudioPopupMenuButton<String>(
             onSelected: (value) {
               if (value == 'export') _exportJson();
             },
             itemBuilder: (context) => const [
-              PopupMenuItem(value: 'export', child: Text('导出 JSON 到剪贴板')),
+              StudioPopupMenuItem(
+                value: 'export',
+                child: Text('导出 JSON 到剪贴板'),
+              ),
             ],
           ),
           IconButton(

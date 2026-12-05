@@ -44,3 +44,27 @@ class SavedCharacterReference {
 
   const SavedCharacterReference({required this.asset, required this.path});
 }
+
+class CharacterReferenceFolder {
+  final String id;
+  final String name;
+  final String prompt;
+
+  const CharacterReferenceFolder({
+    required this.id,
+    required this.name,
+    required this.prompt,
+  });
+}
+
+class CharacterReferenceLibraryOrganization {
+  final List<CharacterReferenceFolder> folders;
+  final Map<String, String> folderByReferenceId;
+
+  const CharacterReferenceLibraryOrganization({
+    this.folders = const [],
+    this.folderByReferenceId = const {},
+  });
+
+  String? folderIdFor(String referenceId) => folderByReferenceId[referenceId];
+}

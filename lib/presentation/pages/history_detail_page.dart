@@ -8,10 +8,12 @@ import 'package:nai_huishi/domain/entities/generation_task.dart';
 import 'package:nai_huishi/domain/entities/novelai_route.dart';
 import 'package:nai_huishi/domain/repositories/history_repository.dart';
 import 'package:nai_huishi/domain/usecases/save_image.dart';
+import 'package:nai_huishi/presentation/navigation/studio_page_route.dart';
 import 'package:nai_huishi/presentation/pages/official_upscale_page.dart';
 import 'package:nai_huishi/presentation/viewmodels/generation_viewmodel.dart';
 import 'package:nai_huishi/presentation/widgets/floating_toast.dart';
 import 'package:nai_huishi/presentation/widgets/fullscreen_image_preview.dart';
+import 'package:nai_huishi/presentation/widgets/studio_popup_menu.dart';
 
 enum HistoryPromptReuseScope { positive, negative, both }
 
@@ -299,26 +301,27 @@ class _HistoryDetailPageState extends State<HistoryDetailPage> {
               ),
             ),
             const SizedBox(width: 8),
-            PopupMenuButton<_DetailMoreAction>(
+            StudioPopupMenuButton<_DetailMoreAction>(
               key: const ValueKey('detail-more-button'),
               tooltip: '更多图片操作',
+              borderRadius: BorderRadius.circular(11),
               onSelected: (action) {
                 unawaited(_handleMoreAction(action));
               },
               itemBuilder: (context) => [
-                PopupMenuItem(
+                StudioPopupMenuItem(
                   value: _DetailMoreAction.inpaint,
                   enabled: !imageActionsDisabled &&
                       (widget.onInpaint != null || _supportsInpaint),
                   child: const Text('导入到局部重绘'),
                 ),
-                PopupMenuItem(
+                StudioPopupMenuItem(
                   value: _DetailMoreAction.upscale,
                   enabled: !imageActionsDisabled &&
                       (widget.onUpscale != null || _supportsUpscale),
                   child: const Text('Upscale'),
                 ),
-                PopupMenuItem(
+                StudioPopupMenuItem(
                   value: _DetailMoreAction.enhance,
                   enabled: !imageActionsDisabled &&
                       (widget.onEnhance != null || _supportsEnhance),
@@ -436,7 +439,9 @@ class _HistoryDetailPageState extends State<HistoryDetailPage> {
     }
     final sourceTask = task.copyWith(imagePath: path);
     final returnToWorkspace = await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(
+      studioPageRoute<bool>(
+        context: context,
+        name: '/official-upscale',
         builder: (_) => OfficialUpscalePage(initialTask: sourceTask),
       ),
     );

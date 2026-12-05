@@ -278,6 +278,81 @@ void main() {
     expect(await open().listSaved(), isEmpty);
     expect(await source.readAsBytes(), bytes);
   });
+
+  test('folders persist mixed reference sources and preserve the exact prompt',
+      () async {
+    transport.routes[_precise] = () => _image(png);
+    final repository = open();
+    final downloaded = await repository.download(asset());
+    final source =
+        await File(p.join(directory.path, 'local.png')).writeAsBytes(png);
+    final imported =
+        await repository.importLocal(path: source.path, name: '本机角色');
+    final legacy = await repository.loadOrganization();
+    expect(legacy.folders, isEmpty);
+    expect(legacy.folderIdFor(downloaded.asset.id), isNull);
+
+    final [folder, other] = await Future.wait([
+      repository.saveFolder(name: ' 同一角色 ', prompt: ''),
+      open().saveFolder(name: '其他角色', prompt: ''),
+    ]);
+    await Future.wait([
+      repository.assignToFolder([downloaded.asset.id], folder.id),
+      open().assignToFolder([imported.asset.id], folder.id),
+    ]);
+    const prompt = '  1girl, 0.8::green hair::\nschool uniform  ';
+    await open().saveFolder(id: folder.id, name: '换装', prompt: prompt);
+
+    final reopened = open();
+    final stored = await reopened.loadOrganization();
+    expect(stored.folders.map((item) => item.id),
+        unorderedEquals([folder.id, other.id]));
+    final edited = stored.folders.singleWhere((item) => item.id == folder.id);
+    expect(edited.name, '换装');
+    expect(edited.prompt, prompt);
+    expect(stored.folderIdFor(downloaded.asset.id), folder.id);
+    expect(stored.folderIdFor(imported.asset.id), folder.id);
+
+    await reopened.removeFolder(folder.id);
+    final removed = await open().loadOrganization();
+    expect(removed.folders.single.id, other.id);
+    expect(removed.folderByReferenceId, isEmpty);
+    expect((await open().listSaved()).map((item) => item.path),
+        unorderedEquals([downloaded.path, imported.path]));
+  });
+
+  test('failed moves keep membership and deleting a saved image unfiles it',
+      () async {
+    transport.routes[_precise] = () => _image(png);
+    final repository = open();
+    final downloaded = await repository.download(asset());
+    final original = await repository.saveFolder(name: '原文件夹', prompt: '');
+    final target = await repository.saveFolder(name: '目标文件夹', prompt: '');
+    await repository.assignToFolder([downloaded.asset.id], original.id);
+
+    await expectLater(
+      repository.assignToFolder([downloaded.asset.id, 'missing'], target.id),
+      throwsStateError,
+    );
+    await expectLater(
+      repository.saveFolder(
+        name: '新文件夹',
+        prompt: '',
+        referenceIds: [downloaded.asset.id, 'missing'],
+      ),
+      throwsStateError,
+    );
+    final organization = await open().loadOrganization();
+    expect(organization.folderIdFor(downloaded.asset.id), original.id);
+    expect(organization.folders.map((folder) => folder.id),
+        unorderedEquals([original.id, target.id]));
+
+    await repository.remove(downloaded);
+    final downloadedAgain = await open().download(asset());
+    expect(downloadedAgain.asset.id, downloaded.asset.id);
+    expect((await open().loadOrganization()).folderIdFor(downloaded.asset.id),
+        isNull);
+  });
 }
 
 Map<String, Object> _catalog(List<Map<String, Object>> rows) => {

@@ -6,6 +6,7 @@ import 'package:nai_huishi/presentation/widgets/studio_alert_dialog.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:nai_huishi/core/di/injection.dart';
 import 'package:nai_huishi/domain/entities/style_preset.dart';
+import 'package:nai_huishi/presentation/navigation/studio_page_route.dart';
 import 'package:nai_huishi/presentation/pages/style_preset_detail_page.dart';
 import 'package:nai_huishi/presentation/viewmodels/style_preset_viewmodel.dart';
 import 'package:nai_huishi/presentation/widgets/floating_toast.dart';
@@ -142,7 +143,9 @@ class _StylePresetPageState extends State<StylePresetPage> {
                       onOpen: () {
                         Navigator.push(
                           context,
-                          CupertinoPageRoute(
+                          studioPageRoute<void>(
+                            context: context,
+                            name: '/style-preset-detail',
                             builder: (_) => StylePresetDetailPage(
                               preset: preset,
                               vm: _vm,

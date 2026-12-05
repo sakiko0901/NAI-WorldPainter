@@ -9,6 +9,7 @@ import 'package:nai_huishi/core/di/injection.dart';
 import 'package:nai_huishi/data/datasources/local/daily_stats_local_datasource.dart';
 import 'package:nai_huishi/domain/entities/generation_task.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
+import 'package:nai_huishi/presentation/navigation/studio_page_route.dart';
 import 'package:nai_huishi/presentation/pages/history_detail_page.dart';
 import 'package:nai_huishi/presentation/viewmodels/history_viewmodel.dart';
 import 'package:nai_huishi/presentation/widgets/fullscreen_image_preview.dart';
@@ -593,7 +594,9 @@ class _HistoryGridCardState extends State<_HistoryGridCard> {
   void _openDetail() {
     Navigator.push(
       context,
-      CupertinoPageRoute(
+      studioPageRoute<void>(
+        context: context,
+        name: '/history-detail',
         builder: (_) => HistoryDetailPage(
           task: widget.item,
           onNavigate: widget.onNavigate,

@@ -9,6 +9,7 @@ import 'package:nai_huishi/domain/agents/tool_registry.dart';
 import 'package:nai_huishi/domain/agents/tools/comic_panel_prompt_tools.dart';
 import 'package:nai_huishi/domain/entities/comic_project.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
+import 'package:nai_huishi/presentation/navigation/studio_page_route.dart';
 import 'package:nai_huishi/presentation/pages/comic_post_editor_page.dart';
 import 'package:nai_huishi/presentation/widgets/llm_chat/chat_drawer.dart';
 import 'package:nai_huishi/presentation/viewmodels/comic_project_viewmodel.dart';
@@ -361,7 +362,9 @@ class _ComicEditorPageState extends State<ComicEditorPage> {
       return;
     }
     await Navigator.of(context).push(
-      CupertinoPageRoute(
+      studioPageRoute<void>(
+        context: context,
+        name: '/comic-post-editor',
         builder: (_) => ComicPostEditorPage(
           panel: panel,
           onSave: _vm.updatePanel,
@@ -1765,6 +1768,7 @@ class _ComicGlobalSettingsState extends State<_ComicGlobalSettings> {
                         initialValue:
                             validModelId.isEmpty ? null : validModelId,
                         isExpanded: true,
+                        borderRadius: BorderRadius.circular(14),
                         decoration:
                             const InputDecoration(labelText: 'NovelAI 模型'),
                         items: dropdownItems,
@@ -1801,6 +1805,7 @@ class _ComicGlobalSettingsState extends State<_ComicGlobalSettings> {
                     const SizedBox(height: 9),
                     DropdownButtonFormField<String>(
                       initialValue: _resolution,
+                      borderRadius: BorderRadius.circular(14),
                       decoration: const InputDecoration(labelText: '分镜尺寸'),
                       items: resolutions
                           .map((value) => DropdownMenuItem(

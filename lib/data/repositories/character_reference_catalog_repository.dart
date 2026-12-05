@@ -9,11 +9,14 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../domain/entities/character_reference_asset.dart';
 
 const _storageName = 'character_reference_catalog';
 const _snapshotSchema = 'worldpainter-character-references/v1';
+const _organizationSchema = 'worldpainter-character-reference-organization/v1';
+const _organizationFilename = 'organization.json';
 const _catalogSchema = 'langbai-reference-catalog/v1';
 const _federatedSchema = 'langbai-reference-catalog/federated-v1';
 const _catalogLimit = 24 * 1024 * 1024;
@@ -54,6 +57,7 @@ class CharacterReferenceCatalogRepository {
   // The picker and the library can use separate repository instances.
   static final _saves = <String, Future<SavedCharacterReference>>{};
   static final _removals = <String, Future<void>>{};
+  static final _organizationOperations = <String, Future<void>>{};
 
   CharacterReferenceCatalogRepository({
     Dio? dio,
@@ -387,6 +391,145 @@ class CharacterReferenceCatalogRepository {
     return saved;
   }
 
+  Future<CharacterReferenceLibraryOrganization> loadOrganization() =>
+      _withOrganization(_readOrganization);
+
+  Future<CharacterReferenceFolder> saveFolder({
+    String? id,
+    required String name,
+    required String prompt,
+    Iterable<String> referenceIds = const [],
+  }) async {
+    final normalizedName = name.trim();
+    if (normalizedName.isEmpty) throw ArgumentError('请输入文件夹名称');
+    final ids = referenceIds.toSet();
+    return _withOrganization((root) async {
+      final organization = await _readOrganization(root);
+      final folders = organization.folders.toList();
+      final index = folders.indexWhere((folder) => folder.id == id);
+      if (id != null && index < 0) throw StateError('该文件夹已不存在');
+      if (folders.any((folder) =>
+          folder.id != id &&
+          folder.name.toLowerCase() == normalizedName.toLowerCase())) {
+        throw ArgumentError('已有同名文件夹');
+      }
+      final folder = CharacterReferenceFolder(
+        id: id ?? const Uuid().v4(),
+        name: normalizedName,
+        prompt: prompt,
+      );
+      if (index < 0) {
+        folders.add(folder);
+      } else {
+        folders[index] = folder;
+      }
+      final membership =
+          await _updateFolderMembership(organization, ids, folder.id);
+      await _writeOrganization(root,
+          folders: folders, folderByReferenceId: membership);
+      return folder;
+    });
+  }
+
+  Future<void> assignToFolder(Iterable<String> referenceIds, String? folderId) {
+    final ids = referenceIds.toSet();
+    return _withOrganization((root) async {
+      final organization = await _readOrganization(root);
+      if (folderId != null &&
+          !organization.folders.any((folder) => folder.id == folderId)) {
+        throw StateError('该文件夹已不存在');
+      }
+      final membership =
+          await _updateFolderMembership(organization, ids, folderId);
+      await _writeOrganization(root,
+          folders: organization.folders, folderByReferenceId: membership);
+    });
+  }
+
+  Future<Map<String, String>> _updateFolderMembership(
+    CharacterReferenceLibraryOrganization organization,
+    Set<String> referenceIds,
+    String? folderId,
+  ) async {
+    final membership = Map.of(organization.folderByReferenceId);
+    for (final id in referenceIds) {
+      if (folderId == null) {
+        membership.remove(id);
+      } else {
+        if (await _readSaved(await _savedEntry(id)) == null) {
+          throw StateError('部分参考图已不存在，请刷新后重试');
+        }
+        membership[id] = folderId;
+      }
+    }
+    return membership;
+  }
+
+  Future<void> removeFolder(String id) => _withOrganization((root) async {
+        final organization = await _readOrganization(root);
+        if (!organization.folders.any((folder) => folder.id == id)) return;
+        await _writeOrganization(
+          root,
+          folders: organization.folders.where((folder) => folder.id != id),
+          folderByReferenceId: Map.of(organization.folderByReferenceId)
+            ..removeWhere((_, folderId) => folderId == id),
+        );
+      });
+
+  Future<T> _withOrganization<T>(
+      Future<T> Function(Directory root) action) async {
+    final root = await _managedDirectory(_supportDirectory);
+    final pending = _organizationOperations[root.path];
+    final complete = Completer<void>();
+    _organizationOperations[root.path] = complete.future;
+    try {
+      await pending;
+      return await action(root);
+    } finally {
+      complete.complete();
+      if (identical(_organizationOperations[root.path], complete.future)) {
+        _organizationOperations.remove(root.path);
+      }
+    }
+  }
+
+  Future<CharacterReferenceLibraryOrganization> _readOrganization(
+      Directory root) async {
+    final file = File(p.join(root.path, _organizationFilename));
+    final type = await FileSystemEntity.type(file.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) {
+      return const CharacterReferenceLibraryOrganization();
+    }
+    if (type != FileSystemEntityType.file) {
+      throw const FileSystemException('参考预设文件夹信息不可用');
+    }
+    return compute(_parseOrganization, await _readFile(file, _catalogLimit));
+  }
+
+  Future<void> _writeOrganization(
+    Directory root, {
+    required Iterable<CharacterReferenceFolder> folders,
+    required Map<String, String> folderByReferenceId,
+  }) async {
+    final bytes = await compute(
+      _encodeOrganization,
+      CharacterReferenceLibraryOrganization(
+          folders: folders.toList(), folderByReferenceId: folderByReferenceId),
+    );
+    if (bytes.length > _catalogLimit) {
+      throw const FormatException('参考预设文件夹资料过长');
+    }
+    final staging = await root.createTemp('.organization-');
+    final file = File(p.join(staging.path, _organizationFilename));
+    try {
+      await file.writeAsBytes(bytes, flush: true);
+      await file.rename(p.join(root.path, _organizationFilename));
+    } finally {
+      if (await file.exists()) await file.delete();
+      await staging.delete();
+    }
+  }
+
   Future<SavedCharacterReference?> _readSaved(Directory entry) async {
     try {
       if (!await _isDirectory(entry)) return null;
@@ -430,7 +573,18 @@ class CharacterReferenceCatalogRepository {
       if (!p.equals(stored.path, saved.path)) {
         throw ArgumentError('该文件不在参考预设中');
       }
-      await _deleteKnownFiles(entry);
+      await _withOrganization((root) async {
+        final organization = await _readOrganization(root);
+        if (organization.folderIdFor(saved.asset.id) != null) {
+          await _writeOrganization(
+            root,
+            folders: organization.folders,
+            folderByReferenceId: Map.of(organization.folderByReferenceId)
+              ..remove(saved.asset.id),
+          );
+        }
+        await _deleteKnownFiles(entry);
+      });
     }();
     _removals[entry.path] = operation;
     try {
@@ -806,6 +960,56 @@ List<CharacterReferenceAsset>? _parseSnapshot(Uint8List bytes) {
     return null;
   }
   return List.unmodifiable(assets);
+}
+
+Uint8List _encodeOrganization(CharacterReferenceLibraryOrganization data) =>
+    utf8.encode(jsonEncode({
+      'schema': _organizationSchema,
+      'folders': [
+        for (final folder in data.folders)
+          {'id': folder.id, 'name': folder.name, 'prompt': folder.prompt},
+      ],
+      'folderByReferenceId': data.folderByReferenceId,
+    }));
+
+CharacterReferenceLibraryOrganization _parseOrganization(Uint8List bytes) {
+  const invalid = FormatException('参考预设文件夹格式错误');
+  final data = _decodeObject(bytes);
+  final rows = data['folders'];
+  final membership = data['folderByReferenceId'];
+  if (data['schema'] != _organizationSchema ||
+      rows is! List ||
+      membership is! Map<String, dynamic>) {
+    throw invalid;
+  }
+  final folders = <CharacterReferenceFolder>[];
+  final folderIds = <String>{};
+  for (final row in rows) {
+    if (row
+        case {
+          'id': final String id,
+          'name': final String name,
+          'prompt': final String prompt,
+        } when id.isNotEmpty && name.trim().isNotEmpty && folderIds.add(id)) {
+      folders.add(CharacterReferenceFolder(id: id, name: name, prompt: prompt));
+    } else {
+      throw invalid;
+    }
+  }
+  final folderByReferenceId = <String, String>{};
+  for (final entry in membership.entries) {
+    final folderId = entry.value;
+    if (entry.key.isEmpty ||
+        folderId is! String ||
+        !folderIds.contains(folderId)) {
+      throw invalid;
+    }
+    folderByReferenceId[entry.key] = folderId;
+  }
+  return CharacterReferenceLibraryOrganization(
+    folders: List.unmodifiable(folders),
+    folderByReferenceId: Map.unmodifiable(folderByReferenceId),
+  );
 }
 
 Map<String, dynamic> _decodeObject(Uint8List bytes) {

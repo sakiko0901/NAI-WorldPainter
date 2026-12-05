@@ -28,6 +28,18 @@ void main() {
     final bytes = image.encodeJpg(image.Image(width: 2, height: 2));
     final source =
         await File(p.join(root.path, 'saved.jpeg')).writeAsBytes(bytes);
+    final imageDirectory = await ImageUtils.getImageDirectory();
+    await expectLater(
+      copyCatalogReferencesToWorkspace(
+          [source.path, p.join(root.path, 'missing.png')]),
+      throwsA(isA<FileSystemException>()),
+    );
+    await expectLater(
+      copyCatalogReferencesToWorkspace([source.path, source.path]),
+      throwsStateError,
+    );
+    expect(await imageDirectory.list().toList(), isEmpty);
+
     final paths = await Future.wait([
       copyCatalogReferenceToWorkspace(source.path),
       copyCatalogReferenceToWorkspace(source.path),
@@ -35,7 +47,6 @@ void main() {
 
     expect(paths[0], paths[1]);
     expect(paths[0], endsWith('.jpg'));
-    final imageDirectory = await ImageUtils.getImageDirectory();
     expect(p.dirname(paths[0]), imageDirectory.path);
     expect(await imageDirectory.list().map((entry) => entry.path).toList(),
         [paths[0]]);

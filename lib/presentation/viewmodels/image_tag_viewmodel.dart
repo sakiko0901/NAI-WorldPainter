@@ -1,10 +1,9 @@
 import 'dart:convert';
-import '../../data/datasources/local/sd_metadata_parser.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nai_huishi/core/constants/app_constants.dart';
 import 'package:nai_huishi/core/di/injection.dart';
-import 'package:nai_huishi/data/datasources/local/nai_metadata_parser.dart';
+import 'package:nai_huishi/data/datasources/local/image_metadata_parser.dart';
 import 'package:nai_huishi/data/datasources/remote/llm_api_service.dart';
 import 'package:nai_huishi/domain/entities/image_tag_result.dart';
 import 'package:nai_huishi/domain/usecases/analyze_image_tags.dart';
@@ -102,15 +101,12 @@ class ImageTagViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
-      if (mode == TagAnalysisMode.naiMetadata) {
-        result = await NaiMetadataParser.parse(imagePath!);
+      if (mode == TagAnalysisMode.naiMetadata ||
+          mode == TagAnalysisMode.sdMetadata) {
+        result = await ImageMetadataParser.parse(imagePath!);
         if (result == null) {
-          error = '未检测到 NAI 元数据，该图片可能不是 NovelAI 生成的';
+          error = '未检测到原图元数据（支持 NovelAI / SD WebUI / ComfyUI 的 PNG、JPEG、WebP 原图）';
         }
-      } else if (mode == TagAnalysisMode.sdMetadata) {
-        result = await SdMetadataParser.parse(imagePath!);
-        if (result == null)
-          error = "未找到 SD WebUI 生成参数，请选择保留元数据的 PNG、JPEG 或 WebP 原图";
       } else {
         // WD-Tagger：在线分析
         final wdResult = await _useCase.analyze(

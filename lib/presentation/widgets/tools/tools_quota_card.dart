@@ -78,6 +78,7 @@ class ToolsQuotaCard extends StatelessWidget {
     return FrostedSurface(
       padding: const EdgeInsets.fromLTRB(16, 7, 14, 7),
       radius: 18,
+      shadows: FrostedSurface.cardShadows(context, subtle: true),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

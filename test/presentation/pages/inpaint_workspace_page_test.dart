@@ -901,10 +901,14 @@ void main() {
     _setDocumentsDirectory(tester, outputDirectory);
     await tester.pumpWidget(
       _host(
-        const MediaQuery(
-          data: MediaQueryData(
+        MediaQuery(
+          data: const MediaQueryData(
               size: Size(320, 1600), textScaler: TextScaler.linear(2)),
-          child: SingleChildScrollView(child: InpaintWorkspaceCard()),
+          child: SingleChildScrollView(
+            child: InpaintWorkspaceCard(
+              nextBatchDelay: () => const Duration(milliseconds: 10),
+            ),
+          ),
         ),
       ),
     );
@@ -1042,6 +1046,102 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('inpaint-apply-candidate')));
     await tester.pumpAndSettle();
     expect(find.text('结果图层 2'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('inpaint batch invokes delay provider between items and cancels mid-delay', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 1600);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    cleanupOutputAfterUnmount = true;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 250)),
+      );
+      tester.binding.imageCache.clear();
+      tester.binding.imageCache.clearLiveImages();
+      try {
+        if (await outputDirectory.exists()) {
+          await outputDirectory.delete(recursive: true);
+        }
+      } on PathAccessException {
+        // Windows may hold decoded FileImage data until the test engine exits.
+      }
+    });
+    _setDocumentsDirectory(tester, outputDirectory);
+
+    var delayCalls = 0;
+    var hangDelay = false;
+    var enteredHangDelay = false;
+    await tester.pumpWidget(
+      _host(
+        MediaQuery(
+          data: const MediaQueryData(size: Size(320, 1600)),
+          child: SingleChildScrollView(
+            child: InpaintWorkspaceCard(
+              nextBatchDelay: () {
+                if (hangDelay) {
+                  enteredHangDelay = true;
+                  return const Duration(seconds: 10);
+                }
+                delayCalls++;
+                return const Duration(milliseconds: 10);
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await _loadWorkspaceImage(tester, vm);
+    await tester.ensureVisible(find.text('画笔'));
+    await _selectDrawingTool(tester, '画笔');
+    await tester.pumpAndSettle();
+    final stageFinder = find.byKey(const ValueKey('inpaint-workspace-stage'));
+    await tester.ensureVisible(stageFinder);
+    final stage = tester.getRect(stageFinder);
+    final gesture = await tester.startGesture(stage.center);
+    await gesture.moveBy(const Offset(42, 0));
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    vm.batchCount = 3;
+    final completedBatch = await _generateWhilePumping(
+      tester,
+      vm.inpaintWorkspaceHandler!,
+    );
+    await tester.pumpAndSettle();
+    expect(completedBatch, isTrue);
+    expect(generationRepository.submittedTasks, hasLength(3));
+    expect(delayCalls, 2);
+
+    generationRepository.submittedTasks.clear();
+    hangDelay = true;
+    vm.batchCount = 3;
+    var cancelled = false;
+    final sw = Stopwatch()..start();
+    final cancelledBatch = await _generateWhilePumping(
+      tester,
+      vm.inpaintWorkspaceHandler!,
+      afterPump: () {
+        if (enteredHangDelay && !cancelled) {
+          cancelled = true;
+          vm.isBatchCancelling = true;
+          vm.notifyListeners();
+        }
+      },
+    );
+    sw.stop();
+    await tester.pumpAndSettle();
+
+    expect(cancelledBatch, isTrue);
+    expect(enteredHangDelay, isTrue);
+    expect(cancelled, isTrue);
+    expect(sw.elapsedMilliseconds, lessThan(2000));
+    expect(generationRepository.submittedTasks, hasLength(1));
     expect(tester.takeException(), isNull);
   });
 

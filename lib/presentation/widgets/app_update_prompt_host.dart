@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:nai_huishi/core/services/app_update_install_guard.dart';
 import 'package:nai_huishi/core/services/app_update_service.dart';
 import 'package:nai_huishi/domain/entities/app_update.dart';
+import 'package:nai_huishi/presentation/navigation/studio_page_route.dart';
 import 'package:nai_huishi/presentation/pages/app_update_page.dart';
 
 /// Presents automatic check results only when the home route is safe to interrupt.
@@ -169,7 +170,9 @@ class _AppUpdatePromptHostState extends State<AppUpdatePromptHost>
           await widget.service.ignoreVersion();
         }
       } else if (choice == _UpdatePromptChoice.view && navigator.mounted) {
-        await navigator.push<void>(CupertinoPageRoute(
+        await navigator.push<void>(studioPageRoute<void>(
+          context: navigator.context,
+          name: '/app-update',
           builder: (_) => AppUpdatePage(service: widget.service),
         ));
       }

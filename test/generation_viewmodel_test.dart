@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +10,7 @@ import 'package:nai_huishi/core/constants/app_constants.dart';
 import 'package:nai_huishi/core/constants/api_constants.dart';
 import 'package:nai_huishi/core/errors/exceptions.dart';
 import 'package:nai_huishi/core/queue/generation_queue.dart';
+import 'package:nai_huishi/core/utils/batch_delay_strategy.dart';
 import 'package:nai_huishi/data/datasources/local/daily_stats_local_datasource.dart';
 import 'package:nai_huishi/data/datasources/local/official_novelai_token_store.dart';
 import 'package:nai_huishi/data/datasources/local/workspace_image_importer.dart';
@@ -888,8 +890,10 @@ void main() {
       manageSettings: ManageSettingsUseCase(_SettingsRepository()),
       saveImage: SaveImageUseCase(history),
       queue: queue,
+      nextBatchDelay: () => const Duration(milliseconds: 60),
     );
     addTearDown(viewModel.dispose);
+    await Future<void>.delayed(Duration.zero);
     viewModel.prompt = '1girl';
     viewModel.selectedModel = 'model';
     await viewModel.updateBatchCount(3);
@@ -925,6 +929,7 @@ void main() {
       manageSettings: ManageSettingsUseCase(_SettingsRepository()),
       saveImage: SaveImageUseCase(history),
       queue: queue,
+      nextBatchDelay: () => const Duration(milliseconds: 60),
     );
     addTearDown(viewModel.dispose);
     viewModel.prompt = '1girl';
@@ -1280,9 +1285,16 @@ void main() {
     ];
 
     await viewModel.setVibeReference('vibe.png');
-    await viewModel.addPreciseReference('precise.png');
+    expect(await viewModel.addPreciseReferences(['one.png', 'two.png']), isTrue);
     expect(viewModel.vibeReferences, isEmpty);
     expect(viewModel.referenceMode, ReferenceMode.precise);
+    expect(settings.savedPreciseReferences, viewModel.preciseReferences);
+    expect(
+      await viewModel.addPreciseReferences(['three.png', 'four.png', 'five.png']),
+      isFalse,
+    );
+    expect(settings.savedPreciseReferences.map((reference) => reference.path),
+        ['one.png', 'two.png']);
 
     await viewModel.setVibeReference('new-vibe.png');
     expect(viewModel.preciseReferences, isEmpty);
@@ -2707,6 +2719,112 @@ void main() {
     await viewModel.generate();
     expect(generatedRuns, 2);
   });
+
+  test('batch generation invokes delay provider between requests only',
+      () async {
+    final image = File(
+      '${Directory.systemTemp.path}${Platform.pathSeparator}'
+      'generation_viewmodel_batch_delay.png',
+    );
+    await image.writeAsBytes(const [1, 2, 3]);
+    addTearDown(() => image.deleteSync());
+
+    final history = _MemoryHistoryRepository();
+    final repository = _CapturingGenerationRepository(image.path);
+    final queue = GenerationQueue(repository, history);
+    addTearDown(queue.dispose);
+
+    final strategy = BatchDelayStrategy(random: math.Random(7));
+    final sampledRealDelays = <Duration>[];
+    var delayCalls = 0;
+
+    final viewModel = _createGenerationViewModel(
+      generateImage: GenerateImageUseCase(history),
+      manageSettings: ManageSettingsUseCase(_SettingsRepository()),
+      saveImage: SaveImageUseCase(history),
+      queue: queue,
+      nextBatchDelay: () {
+        delayCalls++;
+        sampledRealDelays.add(strategy.nextDelay());
+        return const Duration(milliseconds: 50);
+      },
+    );
+    addTearDown(viewModel.dispose);
+    await Future<void>.delayed(Duration.zero);
+    viewModel.prompt = '1girl';
+    viewModel.selectedModel = 'model';
+
+    // Single image batch should not wait between requests.
+    await viewModel.updateBatchCount(1);
+    await viewModel.generate();
+    expect(repository.submitted, hasLength(1));
+    expect(delayCalls, 0);
+
+    // 4-image batch should delay 3 times (only between requests).
+    repository.submitted.clear();
+    await viewModel.updateBatchCount(4);
+    final sw = Stopwatch()..start();
+    await viewModel.generate();
+    sw.stop();
+
+    expect(repository.submitted, hasLength(4));
+    expect(delayCalls, 3);
+    expect(sampledRealDelays, hasLength(3));
+    for (final d in sampledRealDelays) {
+      final ms = d.inMilliseconds;
+      expect((ms >= 1000 && ms <= 2500) || (ms >= 3000 && ms <= 4000), isTrue);
+    }
+    expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(110));
+  });
+
+  test('cancelling batch generation interrupts cooldown delay immediately',
+      () async {
+    final image = File(
+      '${Directory.systemTemp.path}${Platform.pathSeparator}'
+      'generation_viewmodel_batch_cancel_delay.png',
+    );
+    await image.writeAsBytes(const [1, 2, 3]);
+    addTearDown(() => image.deleteSync());
+
+    final history = _MemoryHistoryRepository();
+    final repository = _CapturingGenerationRepository(image.path);
+    final queue = GenerationQueue(repository, history);
+    addTearDown(queue.dispose);
+
+    final enteredCooldown = Completer<void>();
+    final viewModel = _createGenerationViewModel(
+      generateImage: GenerateImageUseCase(history),
+      manageSettings: ManageSettingsUseCase(_SettingsRepository()),
+      saveImage: SaveImageUseCase(history),
+      queue: queue,
+      nextBatchDelay: () {
+        if (!enteredCooldown.isCompleted) {
+          enteredCooldown.complete();
+        }
+        return const Duration(seconds: 10);
+      },
+    );
+    addTearDown(viewModel.dispose);
+    await Future<void>.delayed(Duration.zero);
+    viewModel.prompt = '1girl';
+    viewModel.selectedModel = 'model';
+    await viewModel.updateBatchCount(3);
+
+    final sw = Stopwatch()..start();
+    final generateFuture = viewModel.generate();
+    await enteredCooldown.future;
+    await Future<void>.delayed(Duration.zero);
+
+    viewModel.cancelBatch();
+    await generateFuture;
+    sw.stop();
+
+    expect(sw.elapsedMilliseconds, lessThan(1000));
+    expect(repository.submitted, hasLength(1));
+    expect(viewModel.isGenerating, isFalse);
+    expect(viewModel.isBatchCancelling, isFalse);
+    expect(viewModel.batchRemaining, 0);
+  });
 }
 
 ImageModelOption _novelAiEffortOption(
@@ -2878,6 +2996,7 @@ GenerationViewModel _createGenerationViewModel({
   required GenerationQueue queue,
   OfficialNovelAiApiService? officialApi,
   OfficialNovelAiTokenStore? officialTokenStore,
+  BatchDelayProvider? nextBatchDelay,
 }) =>
     GenerationViewModel(
       generateImage: generateImage,
@@ -2888,6 +3007,7 @@ GenerationViewModel _createGenerationViewModel({
       officialTokenStore:
           officialTokenStore ?? _TestOfficialNovelAiTokenStore(),
       dailyStats: _TestDailyStatsLocalDatasource(),
+      nextBatchDelay: nextBatchDelay,
     );
 
 class _TestOfficialNovelAiApiService extends OfficialNovelAiApiService {

@@ -11,6 +11,7 @@ import 'package:nai_huishi/core/di/injection.dart';
 import 'package:nai_huishi/domain/entities/llm_provider.dart';
 import 'package:nai_huishi/domain/services/llm_thinking.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
+import 'package:nai_huishi/presentation/navigation/studio_page_route.dart';
 import 'package:nai_huishi/presentation/pages/style_preset_page.dart';
 import 'package:nai_huishi/presentation/viewmodels/llm_chat_viewmodel.dart';
 import 'package:nai_huishi/presentation/widgets/llm_chat/chat_input_bar.dart';
@@ -256,7 +257,9 @@ class _ChatDrawerState extends State<ChatDrawer> {
   Future<void> _openStylePresets() async {
     await Navigator.push(
       context,
-      CupertinoPageRoute(
+      studioPageRoute<void>(
+        context: context,
+        name: '/style-presets',
         builder: (_) => StylePresetPage(onApplyPrompt: _insertIntoInput),
       ),
     );

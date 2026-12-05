@@ -10,6 +10,7 @@ import 'package:nai_huishi/core/queue/generation_queue.dart';
 import 'package:nai_huishi/core/errors/exceptions.dart';
 import 'package:nai_huishi/core/services/background_keepalive_service.dart';
 import 'package:nai_huishi/core/services/app_update_install_guard.dart';
+import 'package:nai_huishi/core/utils/batch_delay_strategy.dart';
 import 'package:nai_huishi/core/utils/official_cost_calculator.dart';
 import 'package:nai_huishi/data/datasources/local/daily_stats_local_datasource.dart';
 import 'package:nai_huishi/data/datasources/local/official_novelai_token_store.dart';
@@ -67,6 +68,8 @@ enum GenerationEffort {
 }
 
 class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
+  static const int maxPreciseReferences = 4;
+
   /// 流式预览：taskId → 最新预览帧或尚未保存的成品。
   /// 每个生成任务在结果区有自己的占位卡，帧只在对应占位卡上显示。
   final Map<String, Uint8List> streamPreviews = {};
@@ -97,6 +100,8 @@ class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
   final OfficialNovelAiTokenStore _officialTokenStore;
   final DailyStatsLocalDatasource _dailyStats;
   final AppUpdateInstallGuard? _updateGuard;
+  final BatchDelayProvider _nextBatchDelay;
+  final CancellableDelay _batchDelay = CancellableDelay();
 
   GenerationViewModel({
     required GenerateImageUseCase generateImage,
@@ -108,6 +113,7 @@ class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
     required OfficialNovelAiTokenStore officialTokenStore,
     required DailyStatsLocalDatasource dailyStats,
     AppUpdateInstallGuard? updateGuard,
+    BatchDelayProvider? nextBatchDelay,
   })  : _generateImage = generateImage,
         _manageSettings = manageSettings,
         _saveImage = saveImage,
@@ -116,7 +122,8 @@ class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
         _officialApi = officialApi,
         _officialTokenStore = officialTokenStore,
         _dailyStats = dailyStats,
-        _updateGuard = updateGuard {
+        _updateGuard = updateGuard,
+        _nextBatchDelay = nextBatchDelay ?? BatchDelayStrategy.standard.nextDelay {
     _init();
   }
 
@@ -1751,11 +1758,23 @@ class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
 
   Future<void> addPreciseReference(String path,
       {String referenceType = 'character&style'}) async {
-    if (!supportsPreciseReferences || preciseReferences.length >= 4) return;
+    await addPreciseReferences([path], referenceType: referenceType);
+  }
+
+  Future<bool> addPreciseReferences(
+    List<String> paths, {
+    String referenceType = 'character&style',
+  }) async {
+    if (paths.isEmpty ||
+        !supportsPreciseReferences ||
+        preciseReferences.length + paths.length > maxPreciseReferences) {
+      return false;
+    }
     referenceMode = ReferenceMode.precise;
     preciseReferences = [
       ...preciseReferences,
-      PreciseReferenceImage(path: path, referenceType: referenceType),
+      for (final path in paths)
+        PreciseReferenceImage(path: path, referenceType: referenceType),
     ];
     vibeReferences = const [];
     await Future.wait([
@@ -1764,6 +1783,7 @@ class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
       _manageSettings.setPreciseReferencesDraft(preciseReferences),
     ]);
     notifyListeners();
+    return true;
   }
 
   Future<void> replacePreciseReference(int index, String path) async {
@@ -2089,6 +2109,7 @@ class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
   void cancelBatch() {
     if (!_generateInFlight) return;
     _cancelBatch = true;
+    _batchDelay.cancel();
     notifyListeners();
   }
 
@@ -2321,7 +2342,7 @@ class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
     _batchRemaining = count;
     notifyListeners();
 
-    // 批量：循环 enqueue。每张完成后冷却 1s 再发下一张。
+    // 批量：循环 enqueue。每张完成后按随机策略冷却（1-2.5s 高随机 + 少量 3-4s）再发下一张。
     // GenerationQueue 是串行执行的，所以多次入队即可保证按序执行。
     BackgroundKeepAliveService.instance.acquire(
       notificationText: count > 1 ? '批量生成 0/$count' : '正在生成图像…',
@@ -2330,7 +2351,7 @@ class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
       int? sharedSeed = seed;
       for (int i = 0; i < count; i++) {
         // 用户在生成中点击了取消按钮：当前张跑完后停止后续张数
-        if (_cancelBatch && i > 0) break;
+        if ((_cancelBatch || _disposed) && i > 0) break;
         // 后续每张换一个 seed，避免完全相同的图（除非用户固定了 seed）
         final useSeed = (i == 0) ? sharedSeed : null;
         final taskI = task.copyWith(
@@ -2362,8 +2383,11 @@ class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
         await _applyCompletedTask(completedTask);
         _batchRemaining = count - i - 1;
         notifyListeners();
-        if (i < count - 1) {
-          await Future.delayed(const Duration(seconds: 1));
+        if (i < count - 1 && !_cancelBatch && !_disposed) {
+          await _batchDelay.wait(
+            _nextBatchDelay(),
+            isCancelled: () => _cancelBatch || _disposed,
+          );
         }
       }
     } finally {
@@ -3362,6 +3386,7 @@ class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
   @override
   void dispose() {
     _disposed = true;
+    _batchDelay.cancel();
     _queueSub?.cancel();
     _taskSub?.cancel();
     _previewSub?.cancel();

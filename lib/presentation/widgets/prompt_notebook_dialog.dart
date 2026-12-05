@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:nai_huishi/domain/entities/prompt_template.dart';
 import 'package:nai_huishi/domain/usecases/manage_prompt_templates.dart';
+import 'package:nai_huishi/presentation/widgets/studio_popup_menu.dart';
 
 Future<void> showPromptNotebook({
   required BuildContext context,
@@ -397,7 +398,7 @@ class _PromptNotebookDialogState extends State<PromptNotebookDialog> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: Theme.of(context).textTheme.titleSmall)),
-                      PopupMenuButton<String>(
+                      StudioPopupMenuButton<String>(
                           tooltip: '管理笔记',
                           onSelected: (action) {
                             if (action == 'edit') {
@@ -407,9 +408,10 @@ class _PromptNotebookDialogState extends State<PromptNotebookDialog> {
                             }
                           },
                           itemBuilder: (_) => const [
-                                PopupMenuItem(value: 'edit', child: Text('编辑')),
-                                PopupMenuItem(
-                                    value: 'delete', child: Text('删除'))
+                                StudioPopupMenuItem(
+                                    value: 'edit', child: Text('编辑')),
+                                StudioPopupMenuItem(
+                                    value: 'delete', child: Text('删除')),
                               ],
                           icon: const Icon(CupertinoIcons.ellipsis, size: 18)),
                     ]),

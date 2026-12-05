@@ -439,6 +439,7 @@ class _OverlayInspectorState extends State<_OverlayInspector> {
         DropdownButtonFormField<ComicBubbleType>(
           initialValue: overlay.bubbleType,
           isDense: true,
+          borderRadius: BorderRadius.circular(14),
           items: ComicBubbleType.values
               .map((type) => DropdownMenuItem(
                     value: type,
@@ -460,6 +461,7 @@ class _OverlayInspectorState extends State<_OverlayInspector> {
         DropdownButtonFormField<ComicBubbleShape>(
           initialValue: overlay.bubbleShape,
           isDense: true,
+          borderRadius: BorderRadius.circular(14),
           items: ComicBubbleShape.values
               .map((shape) => DropdownMenuItem(
                     value: shape,
@@ -477,6 +479,7 @@ class _OverlayInspectorState extends State<_OverlayInspector> {
       DropdownButtonFormField<String?>(
         initialValue: overlay.fontFamily,
         isDense: true,
+        borderRadius: BorderRadius.circular(14),
         items: _fontOptions.entries
             .map((entry) =>
                 DropdownMenuItem(value: entry.key, child: Text(entry.value)))

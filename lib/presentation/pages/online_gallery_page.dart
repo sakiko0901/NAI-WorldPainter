@@ -9,10 +9,12 @@ import 'package:flutter/services.dart';
 import 'package:nai_huishi/core/di/injection.dart';
 import 'package:nai_huishi/domain/entities/online_gallery.dart';
 import 'package:nai_huishi/domain/repositories/online_gallery_repository.dart';
+import 'package:nai_huishi/presentation/navigation/studio_page_route.dart';
 import 'package:nai_huishi/presentation/viewmodels/generation_viewmodel.dart';
 import 'package:nai_huishi/presentation/viewmodels/online_gallery_viewmodel.dart';
 import 'package:nai_huishi/presentation/widgets/frosted_surface.dart';
 import 'package:nai_huishi/presentation/widgets/online_gallery_image.dart';
+import 'package:nai_huishi/presentation/widgets/studio_popup_menu.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 
 /// Online references are a separate route and never touch local generation
@@ -232,7 +234,9 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
     final listOffset =
         _scrollController.hasClients ? _scrollController.position.pixels : 0.0;
     await Navigator.of(context).push<void>(
-      CupertinoPageRoute<void>(
+      studioPageRoute<void>(
+        context: context,
+        name: '/online-gallery-detail',
         builder: (_) => OnlineGalleryDetailPage(
           repository: _repository,
           viewModel: _viewModel,
@@ -313,16 +317,17 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
                 ? Icons.star_rounded
                 : Icons.star_outline_rounded),
           ),
-          PopupMenuButton<OnlineGallerySource>(
+          StudioPopupMenuButton<OnlineGallerySource>(
             key: const ValueKey('online-gallery-source-menu'),
             tooltip: '画廊来源：${_viewModel.query.source.label}',
             icon: const Icon(Icons.public_outlined),
             onSelected: (source) => unawaited(_selectSource(source)),
             itemBuilder: (context) => OnlineGallerySource.values
                 .map(
-                  (source) => PopupMenuItem<OnlineGallerySource>(
+                  (source) => StudioPopupMenuItem<OnlineGallerySource>(
                     key: ValueKey('online-gallery-source-${source.id}'),
                     value: source,
+                    selected: source == _viewModel.query.source,
                     child: Row(
                       children: [
                         Expanded(child: Text(source.label)),
@@ -916,6 +921,7 @@ class _OnlineGalleryFilterSheetState extends State<OnlineGalleryFilterSheet> {
                       key: const ValueKey('online-gallery-sort-filter'),
                       initialValue: _query.sort,
                       isExpanded: true,
+                      borderRadius: BorderRadius.circular(14),
                       decoration: const InputDecoration(labelText: '排序'),
                       items: source.sorts
                           .map((sort) => DropdownMenuItem(
@@ -935,6 +941,7 @@ class _OnlineGalleryFilterSheetState extends State<OnlineGalleryFilterSheet> {
                         key: const ValueKey('online-gallery-time-filter'),
                         initialValue: _query.timeRange,
                         isExpanded: true,
+                        borderRadius: BorderRadius.circular(14),
                         decoration: InputDecoration(
                           labelText: source == OnlineGallerySource.civitai
                               ? '热度统计范围'
@@ -960,6 +967,7 @@ class _OnlineGalleryFilterSheetState extends State<OnlineGalleryFilterSheet> {
                         key: const ValueKey('online-gallery-tags-model-filter'),
                         initialValue: _query.model,
                         isExpanded: true,
+                        borderRadius: BorderRadius.circular(14),
                         decoration: const InputDecoration(labelText: 'TAGs 模型'),
                         items: const [
                           DropdownMenuItem(value: 'v4-5', child: Text('V4.5')),
@@ -999,6 +1007,7 @@ class _OnlineGalleryFilterSheetState extends State<OnlineGalleryFilterSheet> {
                               'online-gallery-quicktag-collection-filter'),
                           initialValue: _query.collectionId ?? '',
                           isExpanded: true,
+                          borderRadius: BorderRadius.circular(14),
                           decoration: const InputDecoration(labelText: '合集'),
                           items: [
                             const DropdownMenuItem(
@@ -1046,6 +1055,7 @@ class _OnlineGalleryFilterSheetState extends State<OnlineGalleryFilterSheet> {
                               ? _query.collectionType
                               : '',
                           isExpanded: true,
+                          borderRadius: BorderRadius.circular(14),
                           decoration: const InputDecoration(labelText: '合集类型'),
                           items: [
                             const DropdownMenuItem(
@@ -1459,7 +1469,7 @@ class _OnlineGalleryDetailPageState extends State<OnlineGalleryDetailPage> {
                   ),
                 ),
               ),
-              PopupMenuButton<String>(
+              StudioPopupMenuButton<String>(
                 tooltip: '更多操作',
                 onSelected: (value) {
                   switch (value) {
@@ -1478,7 +1488,7 @@ class _OnlineGalleryDetailPageState extends State<OnlineGalleryDetailPage> {
                   }
                 },
                 itemBuilder: (context) => [
-                  PopupMenuItem(
+                  StudioPopupMenuItem(
                     key: const ValueKey(
                         'online-gallery-download-current-action'),
                     value: 'download-current',
@@ -1486,7 +1496,7 @@ class _OnlineGalleryDetailPageState extends State<OnlineGalleryDetailPage> {
                     child: Text(_downloading ? '正在下载…' : '下载当前图'),
                   ),
                   if (mediaCount > 1)
-                    PopupMenuItem(
+                    StudioPopupMenuItem(
                       key: const ValueKey('online-gallery-download-all-action'),
                       value: 'download-all',
                       enabled: !_downloading && !loading,
@@ -1498,7 +1508,7 @@ class _OnlineGalleryDetailPageState extends State<OnlineGalleryDetailPage> {
                                 : '下载全部（$mediaCount 张）',
                       ),
                     ),
-                  PopupMenuItem(
+                  StudioPopupMenuItem(
                     key: const ValueKey('online-gallery-open-source-action'),
                     value: 'source',
                     enabled: !loading,
@@ -1506,7 +1516,7 @@ class _OnlineGalleryDetailPageState extends State<OnlineGalleryDetailPage> {
                   ),
                   if (item.source == OnlineGallerySource.quickTag &&
                       item.prompt.trim().isNotEmpty)
-                    PopupMenuItem(
+                    StudioPopupMenuItem(
                       key: const ValueKey('online-gallery-save-style-action'),
                       value: 'style',
                       enabled: !_savingStyle && !loading,

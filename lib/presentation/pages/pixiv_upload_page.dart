@@ -6,6 +6,7 @@ import 'package:nai_huishi/presentation/app_theme.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'package:nai_huishi/core/di/injection.dart';
+import 'package:nai_huishi/presentation/navigation/studio_page_route.dart';
 import 'package:nai_huishi/presentation/pages/pixiv_settings_page.dart';
 import 'package:nai_huishi/presentation/viewmodels/pixiv_upload_viewmodel.dart';
 import 'package:nai_huishi/presentation/widgets/floating_toast.dart';
@@ -84,7 +85,11 @@ class _PixivUploadPageState extends State<PixivUploadPage> {
           IconButton(
             icon: const Icon(CupertinoIcons.gear_alt),
             onPressed: () => Navigator.of(context).push(
-              CupertinoPageRoute(builder: (_) => const PixivSettingsPage()),
+              studioPageRoute<void>(
+                context: context,
+                name: '/pixiv-settings',
+                builder: (_) => const PixivSettingsPage(),
+              ),
             ),
           ),
         ],
@@ -100,8 +105,11 @@ class _PixivUploadPageState extends State<PixivUploadPage> {
                     text: '请先在 Pixiv 设置中配置 Cookie 与 CSRF Token',
                     actionLabel: '前往设置',
                     onTap: () => Navigator.of(context).push(
-                      CupertinoPageRoute(
-                          builder: (_) => const PixivSettingsPage()),
+                      studioPageRoute<void>(
+                        context: context,
+                        name: '/pixiv-settings',
+                        builder: (_) => const PixivSettingsPage(),
+                      ),
                     ),
                   ),
                 if (!settings.hasCredentials) const SizedBox(height: 14),

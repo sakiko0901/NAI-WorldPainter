@@ -4,6 +4,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:nai_huishi/presentation/widgets/studio_alert_dialog.dart';
 import 'package:nai_huishi/core/di/injection.dart';
+import 'package:nai_huishi/presentation/navigation/studio_page_route.dart';
 import 'package:nai_huishi/presentation/pages/comic_editor_page.dart';
 import 'package:nai_huishi/presentation/viewmodels/comic_project_viewmodel.dart';
 import 'package:nai_huishi/presentation/widgets/floating_toast.dart';
@@ -70,15 +71,22 @@ class _ComicProjectsPageState extends State<ComicProjectsPage> {
     final project = await _vm.create(title);
     if (!mounted) return;
     await Navigator.of(context).push(
-      CupertinoPageRoute(
-          builder: (_) => ComicEditorPage(projectId: project.id)),
+      studioPageRoute<void>(
+        context: context,
+        name: '/comic-editor',
+        builder: (_) => ComicEditorPage(projectId: project.id),
+      ),
     );
     await _vm.loadProjects();
   }
 
   Future<void> _open(String id) async {
     await Navigator.of(context).push(
-      CupertinoPageRoute(builder: (_) => ComicEditorPage(projectId: id)),
+      studioPageRoute<void>(
+        context: context,
+        name: '/comic-editor',
+        builder: (_) => ComicEditorPage(projectId: id),
+      ),
     );
     await _vm.loadProjects();
   }

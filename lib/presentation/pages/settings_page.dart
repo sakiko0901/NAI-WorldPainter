@@ -14,6 +14,7 @@ import 'package:nai_huishi/domain/entities/app_update.dart';
 import 'package:nai_huishi/domain/entities/novelai_connection.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
 import 'package:nai_huishi/presentation/navigation/character_reference_library_route.dart';
+import 'package:nai_huishi/presentation/navigation/studio_page_route.dart';
 import 'package:nai_huishi/presentation/pages/api_config_page.dart';
 import 'package:nai_huishi/presentation/pages/app_update_page.dart';
 import 'package:nai_huishi/presentation/pages/artist_prompt_manager_page.dart';
@@ -173,7 +174,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   subtitle: 'NovelAI / GPT / Nano Banana 中转站与模型',
                   onTap: () => Navigator.of(context)
                       .push(
-                        MaterialPageRoute(
+                        studioPageRoute<void>(
+                          context: context,
+                          name: '/api-config',
                           builder: (_) => const ApiConfigPage(),
                         ),
                       )
@@ -194,7 +197,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: '导演工具',
                   subtitle: '去杂物、背景移除、线稿、草图、上色与表情',
                   onTap: () => Navigator.of(context).push(
-                    CupertinoPageRoute(
+                    studioPageRoute<void>(
+                      context: context,
+                      name: '/director-tools',
                       builder: (_) => const DirectorToolsPage(),
                     ),
                   ),
@@ -202,9 +207,11 @@ class _SettingsPageState extends State<SettingsPage> {
                 _SettingsTile(
                   icon: CupertinoIcons.tag,
                   title: '图片解析',
-                  subtitle: 'NAI / SD 原图参数与 WD-Tagger 标签识别',
+                  subtitle: 'NAI / SD / ComfyUI 参数与 WD-Tagger 识别',
                   onTap: () => Navigator.of(context).push(
-                    CupertinoPageRoute(
+                    studioPageRoute<void>(
+                      context: context,
+                      name: '/image-tag',
                       builder: (_) => ImageTagPage(
                         onNavigateToGenerate: widget.onNavigateToGenerate,
                       ),
@@ -222,8 +229,11 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: '标签补全',
                   subtitle: '完整离线词库、中文释义与在线补充',
                   onTap: () => Navigator.of(context).push(
-                    CupertinoPageRoute(
-                        builder: (_) => const TagCompletionSettingsPage()),
+                    studioPageRoute<void>(
+                      context: context,
+                      name: '/tag-completion-settings',
+                      builder: (_) => const TagCompletionSettingsPage(),
+                    ),
                   ),
                 ),
                 _SettingsTile(
@@ -231,7 +241,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: '在线图库',
                   subtitle: '浏览公开作品与提示词，可复用到创作草稿',
                   onTap: () => Navigator.of(context).push(
-                    CupertinoPageRoute(
+                    studioPageRoute<void>(
+                      context: context,
+                      name: '/online-gallery',
                       builder: (_) => OnlineGalleryScreen(
                         onNavigateToGenerate: widget.onNavigateToGenerate,
                       ),
@@ -243,7 +255,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: 'Danbooru 查词',
                   subtitle: '直接搜索真实 Danbooru 标签',
                   onTap: () => Navigator.of(context).push(
-                    CupertinoPageRoute(
+                    studioPageRoute<void>(
+                      context: context,
+                      name: '/danbooru-search',
                       builder: (_) => const DanbooruTagSearchPage(),
                     ),
                   ),
@@ -253,7 +267,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: '画师串管理',
                   subtitle: '分类管理画师、调权重并生成 NAI 画师串',
                   onTap: () => Navigator.of(context).push(
-                    CupertinoPageRoute(
+                    studioPageRoute<void>(
+                      context: context,
+                      name: '/artist-prompt-manager',
                       builder: (_) => const ArtistPromptManagerPage(),
                     ),
                   ),
@@ -275,7 +291,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: 'Vibe 编码库',
                   subtitle: '管理已保存的氛围编码，复用时跳过重复编码',
                   onTap: () => Navigator.of(context).push(
-                    CupertinoPageRoute(
+                    studioPageRoute<void>(
+                      context: context,
+                      name: '/vibe-encoding-library',
                       builder: (_) => const VibeEncodingLibraryPage(),
                     ),
                   ),
@@ -291,7 +309,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: 'Upscale',
                   subtitle: 'NovelAI 官方 2× / 4× 放大',
                   onTap: () => Navigator.of(context).push(
-                    CupertinoPageRoute(
+                    studioPageRoute<void>(
+                      context: context,
+                      name: '/official-upscale',
                       builder: (_) => const OfficialUpscalePage(),
                     ),
                   ),
@@ -301,7 +321,11 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: '添加水印',
                   subtitle: '图片水印图层、自由调整与常用水印库',
                   onTap: () => Navigator.of(context).push(
-                    CupertinoPageRoute(builder: (_) => const WatermarkPage()),
+                    studioPageRoute<void>(
+                      context: context,
+                      name: '/watermark',
+                      builder: (_) => const WatermarkPage(),
+                    ),
                   ),
                 ),
               ],
@@ -315,7 +339,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: '主题与外观',
                   subtitle: '亮色、暗色、咖啡纸与毛玻璃效果',
                   onTap: () => Navigator.of(context).push(
-                    CupertinoPageRoute(
+                    studioPageRoute<void>(
+                      context: context,
+                      name: '/theme-appearance',
                       builder: (_) => ThemeAppearancePage(
                         appearanceMode: widget.appearanceMode,
                         onAppearanceChanged: widget.onAppearanceChanged,
@@ -336,7 +362,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: '漫画生成',
                   subtitle: '分镜项目、候选主图与本地对白后期',
                   onTap: () => Navigator.of(context).push(
-                    CupertinoPageRoute(
+                    studioPageRoute<void>(
+                      context: context,
+                      name: '/comic-projects',
                       builder: (_) => const ComicProjectsPage(),
                     ),
                   ),
@@ -421,7 +449,9 @@ class _AppUpdateEntryState extends State<_AppUpdateEntry> {
         title: '软件更新',
         subtitle: _subtitle,
         onTap: () => Navigator.of(context).push(
-          CupertinoPageRoute(
+          studioPageRoute<void>(
+            context: context,
+            name: '/app-update',
             builder: (_) => AppUpdatePage(service: widget.service),
           ),
         ),
@@ -476,6 +506,7 @@ class _SettingsGroup extends StatelessWidget {
         ),
         FrostedSurface(
           radius: 18,
+          shadows: FrostedSurface.cardShadows(context, subtle: true),
           child: Column(
             children: [
               for (var i = 0; i < children.length; i++) ...[

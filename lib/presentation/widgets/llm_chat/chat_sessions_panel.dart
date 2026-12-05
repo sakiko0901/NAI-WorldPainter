@@ -7,10 +7,12 @@ import 'package:flutter/material.dart';
 import 'package:nai_huishi/domain/entities/llm_session.dart';
 import 'package:nai_huishi/domain/entities/llm_session_search_result.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
+import 'package:nai_huishi/presentation/navigation/studio_page_route.dart';
 import 'package:nai_huishi/presentation/pages/prompt_memory_page.dart';
 import 'package:nai_huishi/presentation/viewmodels/llm_chat_viewmodel.dart';
 import 'package:nai_huishi/presentation/widgets/llm_chat/chat_session_timeline.dart';
 import 'package:nai_huishi/presentation/widgets/llm_chat/chat_scroll_surface.dart';
+import 'package:nai_huishi/presentation/widgets/studio_popup_menu.dart';
 
 Future<void> showChatSessionsPanel(
   BuildContext context, {
@@ -427,9 +429,13 @@ class _SessionsPanelState extends State<_SessionsPanel> {
         style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700));
     final actions = Row(mainAxisSize: MainAxisSize.min, children: [
       TextButton.icon(
-        onPressed: () => Navigator.of(context).push(CupertinoPageRoute<void>(
-          builder: (_) => const PromptMemoryPage(),
-        )),
+        onPressed: () => Navigator.of(context).push(
+          studioPageRoute<void>(
+            context: context,
+            name: '/prompt-memory',
+            builder: (_) => const PromptMemoryPage(),
+          ),
+        ),
         style: TextButton.styleFrom(
             padding: const EdgeInsets.symmetric(horizontal: 8)),
         icon: const Icon(CupertinoIcons.book, size: 17),
@@ -573,7 +579,7 @@ class _SessionsPanelState extends State<_SessionsPanel> {
 
   Widget _buildSessionMenu(LlmSession session) {
     final theme = Theme.of(context);
-    return PopupMenuButton<String>(
+    return StudioPopupMenuButton<String>(
       key: ValueKey('session-menu-${session.id}'),
       tooltip: '会话选项：${session.title}',
       enabled: !_busy,
@@ -603,16 +609,17 @@ class _SessionsPanelState extends State<_SessionsPanel> {
         _menuItem('pin', session.isPinned ? '取消置顶' : '置顶',
             session.isPinned ? CupertinoIcons.pin_slash : CupertinoIcons.pin),
         _menuItem('rename', '重命名', CupertinoIcons.pencil),
-        const PopupMenuDivider(),
+        studioPopupMenuDivider,
         _menuItem('delete', '删除', CupertinoIcons.trash,
             color: _dangerColor(context)),
       ],
     );
   }
 
-  PopupMenuItem<String> _menuItem(String value, String label, IconData icon,
+  StudioPopupMenuItem<String> _menuItem(
+          String value, String label, IconData icon,
           {Color? color}) =>
-      PopupMenuItem(
+      StudioPopupMenuItem(
         value: value,
         child: Row(children: [
           Icon(icon,

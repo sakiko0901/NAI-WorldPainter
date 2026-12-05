@@ -118,6 +118,7 @@ class _PromptMemoryPageState extends State<PromptMemoryPage> {
                     DropdownButton<PromptMemoryType>(
                       value: type,
                       isExpanded: true,
+                      borderRadius: BorderRadius.circular(14),
                       items: const [
                         DropdownMenuItem(
                             value: PromptMemoryType.characterName,
@@ -374,6 +375,7 @@ class _PromptMemoryPageState extends State<PromptMemoryPage> {
                 DropdownButton<PromptMemoryType>(
                   value: type,
                   isExpanded: true,
+                  borderRadius: BorderRadius.circular(14),
                   items: const [
                     DropdownMenuItem(
                         value: PromptMemoryType.characterName,

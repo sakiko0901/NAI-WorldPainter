@@ -20,6 +20,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:nai_huishi/presentation/navigation/character_reference_library_route.dart';
+import 'package:nai_huishi/presentation/navigation/studio_page_route.dart';
 import 'package:nai_huishi/presentation/widgets/studio_tab_view.dart';
 import 'package:nai_huishi/presentation/widgets/studio_navigation_bar.dart';
 import 'package:flutter/rendering.dart';
@@ -45,6 +46,7 @@ import 'package:nai_huishi/presentation/widgets/generation_preview_builder.dart'
 import 'package:nai_huishi/presentation/app_theme.dart';
 import 'package:nai_huishi/presentation/widgets/frosted_surface.dart';
 import 'package:nai_huishi/presentation/widgets/studio_background.dart';
+import 'package:nai_huishi/presentation/widgets/studio_alert_dialog.dart';
 import 'package:nai_huishi/data/datasources/local/workspace_image_importer.dart';
 import 'package:nai_huishi/presentation/widgets/character_position_editor.dart';
 
@@ -1112,20 +1114,7 @@ class _GeneratePageState extends State<GeneratePage> {
         const SizedBox(height: 24),
         const Divider(height: 1),
         const SizedBox(height: 24),
-        Row(
-          children: [
-            Expanded(
-              child: Text('参考图像',
-                  style: Theme.of(context).textTheme.titleMedium),
-            ),
-            TextButton.icon(
-              key: const ValueKey('workspace-reference-presets'),
-              onPressed: () => openCharacterReferenceLibrary(context, _vm),
-              icon: const Icon(Icons.collections_bookmark_outlined),
-              label: const Text('参考预设'),
-            ),
-          ],
-        ),
+        Text('参考图像', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 12),
         if (!_vm.isNonNovelAiProvider) ...[
           _buildImg2ImgSection(),
@@ -1573,7 +1562,9 @@ class _GeneratePageState extends State<GeneratePage> {
           : null,
       onDirector: hasLocalImage && !_isImageOperationBusy
           ? (result) async {
-              await Navigator.of(context).push(MaterialPageRoute<void>(
+              await Navigator.of(context).push(studioPageRoute<void>(
+                context: context,
+                name: '/director-tools',
                 builder: (_) => DirectorToolsPage(
                   initialImagePath: result.imagePath,
                 ),
@@ -1920,12 +1911,13 @@ class _PremiumAccordionState extends State<_PremiumAccordion>
     if (_isExpanded) _controller.value = 1.0;
   }
 
-  void _toggle() {
+  void _setExpanded(bool expanded) {
+    if (_isExpanded == expanded) return;
     _controller.duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 240);
     setState(() {
-      _isExpanded = !_isExpanded;
+      _isExpanded = expanded;
       if (_isExpanded) {
         _controller.forward();
       } else {
@@ -1942,6 +1934,14 @@ class _PremiumAccordionState extends State<_PremiumAccordion>
 
   @override
   Widget build(BuildContext context) {
+    final chevron = RotationTransition(
+      turns: _iconTurns,
+      child: Icon(
+        CupertinoIcons.chevron_down,
+        size: 16,
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
+    );
     return FrostedSurface(
       blur: 0,
       radius: 16,
@@ -1949,7 +1949,7 @@ class _PremiumAccordionState extends State<_PremiumAccordion>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           InkWell(
-            onTap: _toggle,
+            onTap: () => _setExpanded(!_isExpanded),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
               child: Row(
@@ -1969,14 +1969,7 @@ class _PremiumAccordionState extends State<_PremiumAccordion>
                       ),
                     ),
                   ),
-                  RotationTransition(
-                    turns: _iconTurns,
-                    child: Icon(
-                      CupertinoIcons.chevron_down,
-                      size: 16,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
+                  chevron,
                 ],
               ),
             ),
@@ -2075,6 +2068,8 @@ class _PremiumSlider extends StatelessWidget {
   }
 }
 
+enum _PreciseReferenceSource { gallery, preset }
+
 class _CharacterReferenceSection extends StatelessWidget {
   final GenerationViewModel vm;
   final ImagePicker imagePicker;
@@ -2123,7 +2118,9 @@ class _CharacterReferenceSection extends StatelessWidget {
               ],
             ),
             TextButton.icon(
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+              onPressed: () => Navigator.of(context).push(studioPageRoute<void>(
+                context: context,
+                name: '/vibe-encoding-library',
                 builder: (_) => const VibeEncodingLibraryPage(),
               )),
               icon: const Icon(Icons.folder_outlined, size: 17),
@@ -2148,19 +2145,18 @@ class _CharacterReferenceSection extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         _PremiumAccordion(
-          title: '角色精确参考 · ${vm.preciseReferences.length}/4',
+          title: '角色精确参考 · ${vm.preciseReferences.length}/'
+              '${GenerationViewModel.maxPreciseReferences}',
           icon: CupertinoIcons.person_crop_rectangle,
           children: [
             if (!vm.supportsPreciseReferences)
               _unavailableHint(
                   colors, '当前模型或渠道不支持精确参考，官方线路需使用 V4.5 或 V5 High 模型。'),
-            const Text('按参考图锁定角色外观、画风或衣装（V5 新增）。与氛围转移互斥，官方额外费用从每张生成图 5 Anlas 起。'),
+            const Text(
+                '按参考图锁定角色外观、画风或衣装（V5 新增）。与氛围转移互斥，官方额外费用从每张生成图 5 Anlas 起。'),
             const SizedBox(height: 12),
             OutlinedButton.icon(
-              onPressed: vm.supportsPreciseReferences &&
-                      vm.preciseReferences.length < 4
-                  ? () => _addPreciseReference(context)
-                  : null,
+              onPressed: () => _showPreciseSourceMenu(context),
               icon: const Icon(Icons.add_photo_alternate_outlined),
               label: const Text('添加参考图'),
             ),
@@ -2353,12 +2349,54 @@ class _CharacterReferenceSection extends StatelessWidget {
     }
   }
 
-  Future<void> _addPreciseReference(BuildContext context) async {
+  bool get _canAddPrecise =>
+      vm.supportsPreciseReferences &&
+      vm.preciseReferences.length < GenerationViewModel.maxPreciseReferences &&
+      !vm.isGenerating &&
+      !vm.isProcessingImage;
+
+  Future<bool> _showPreciseSourceMenu(BuildContext context) async {
+    final source = await showStudioAlertDialog<_PreciseReferenceSource>(
+      context: context,
+      builder: (dialogContext) => StudioAlertDialog(
+        title: const Text('导入角色精确参考'),
+        content: const Text('请选择导入方式。'),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: _canAddPrecise
+                ? () => Navigator.pop(
+                    dialogContext, _PreciseReferenceSource.gallery)
+                : null,
+            child: const Text('从相册导入'),
+          ),
+          CupertinoDialogAction(
+            onPressed: () =>
+                Navigator.pop(dialogContext, _PreciseReferenceSource.preset),
+            child: const Text('从参考预设导入'),
+          ),
+          CupertinoDialogAction(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('取消'),
+          ),
+        ],
+      ),
+    );
+    if (!context.mounted || source == null) return false;
+    return switch (source) {
+      _PreciseReferenceSource.gallery => _addPreciseReference(context),
+      _PreciseReferenceSource.preset =>
+        openCharacterReferenceLibrary(context, vm, selectPrecise: true),
+    };
+  }
+
+  Future<bool> _addPreciseReference(BuildContext context) async {
     final picked = await imagePicker.pickImage(source: ImageSource.gallery);
-    if (!context.mounted || picked == null) return;
-    if (await _switchMode(context, ReferenceMode.precise)) {
-      await vm.addPreciseReference(picked.path);
+    if (!context.mounted || picked == null || !_canAddPrecise) return false;
+    if (!await confirmReferenceModeSwitch(context, vm, ReferenceMode.precise) ||
+        !_canAddPrecise) {
+      return false;
     }
+    return vm.addPreciseReferences([picked.path]);
   }
 
   Future<void> _replacePreciseReference(int index) async {
@@ -2434,55 +2472,180 @@ class _VibeEncodingMultiPickerState extends State<_VibeEncodingMultiPicker> {
                         final id = encoding.id;
                         final selected =
                             id != null && _selectedIds.contains(id);
-                        return InkWell(
-                          onTap: id == null
-                              ? null
-                              : () => setState(() {
-                                    if (selected) {
-                                      _selectedIds.remove(id);
-                                    } else if (_selectedIds.length <
-                                        widget.maxSelection) {
-                                      _selectedIds.add(id);
-                                    }
-                                  }),
-                          borderRadius: BorderRadius.circular(12),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Expanded(
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(12),
-                                      child: Image.file(
-                                        File(encoding.thumbnailPath),
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, __, ___) =>
-                                            const Icon(CupertinoIcons.photo),
+                        final glass = FrostedTheme.of(context);
+                        final colors = theme.colorScheme;
+                        final isDark = theme.brightness == Brightness.dark;
+                        final reduceMotion =
+                            MediaQuery.disableAnimationsOf(context);
+                        return AnimatedContainer(
+                          duration: reduceMotion
+                              ? Duration.zero
+                              : const Duration(milliseconds: 160),
+                          curve: Curves.easeOutCubic,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(14),
+                            boxShadow: [
+                              if (selected)
+                                BoxShadow(
+                                  color: colors.primary
+                                      .withValues(alpha: isDark ? 0.30 : 0.22),
+                                  blurRadius: 12,
+                                  spreadRadius: 0.5,
+                                )
+                              else
+                                BoxShadow(
+                                  color: (isDark ? Colors.black : colors.shadow)
+                                      .withValues(alpha: isDark ? 0.24 : 0.08),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, 3),
+                                ),
+                            ],
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                ColoredBox(color: glass.stage),
+                                Image.file(
+                                  File(encoding.thumbnailPath),
+                                  fit: BoxFit.cover,
+                                  alignment: Alignment.topCenter,
+                                  errorBuilder: (_, __, ___) => Center(
+                                    child: Icon(
+                                      CupertinoIcons.photo,
+                                      color: colors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  bottom: 0,
+                                  height: 54,
+                                  child: IgnorePointer(
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          stops: const [0.0, 0.45, 1.0],
+                                          colors: [
+                                            Colors.transparent,
+                                            Colors.black
+                                                .withValues(alpha: 0.34),
+                                            Colors.black
+                                                .withValues(alpha: 0.76),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(height: 5),
-                                  Text(
-                                    encoding.title,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 12),
-                                  ),
-                                ],
-                              ),
-                              if (selected)
+                                ),
                                 Positioned(
-                                  top: 6,
-                                  right: 6,
-                                  child: Icon(
-                                    CupertinoIcons.check_mark_circled_solid,
-                                    color: theme.colorScheme.primary,
-                                    size: 24,
+                                  left: 9,
+                                  right: 9,
+                                  bottom: 8,
+                                  child: IgnorePointer(
+                                    child: Text(
+                                      encoding.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.white,
+                                        shadows: [
+                                          Shadow(
+                                            color: Color(0x8A000000),
+                                            blurRadius: 5,
+                                            offset: Offset(0, 1),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   ),
                                 ),
-                            ],
+                                if (selected)
+                                  IgnorePointer(
+                                    child: ColoredBox(
+                                      color: colors.primary
+                                          .withValues(alpha: 0.12),
+                                    ),
+                                  ),
+                                Positioned.fill(
+                                  child: Material(
+                                    type: MaterialType.transparency,
+                                    child: InkWell(
+                                      onTap: id == null
+                                          ? null
+                                          : () => setState(() {
+                                                if (selected) {
+                                                  _selectedIds.remove(id);
+                                                } else if (_selectedIds.length <
+                                                    widget.maxSelection) {
+                                                  _selectedIds.add(id);
+                                                }
+                                              }),
+                                    ),
+                                  ),
+                                ),
+                                Positioned.fill(
+                                  child: IgnorePointer(
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: selected
+                                            ? Border.all(
+                                                color: colors.primary,
+                                                width: 2.4,
+                                              )
+                                            : Border.all(
+                                                color: isDark
+                                                    ? Colors.white
+                                                        .withValues(alpha: 0.14)
+                                                    : glass.border,
+                                                width: 1,
+                                              ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                if (selected)
+                                  Positioned(
+                                    top: 6,
+                                    right: 6,
+                                    child: IgnorePointer(
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: colors.primary,
+                                          border: Border.all(
+                                            color: glass.panel,
+                                            width: 2,
+                                          ),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: Colors.black
+                                                  .withValues(alpha: 0.22),
+                                              blurRadius: 5,
+                                              offset: const Offset(0, 2),
+                                            ),
+                                          ],
+                                        ),
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(3),
+                                          child: Icon(
+                                            Icons.check_rounded,
+                                            size: 14,
+                                            color: colors.onPrimary,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
                         );
                       },
@@ -2627,6 +2790,7 @@ class _PreciseReferenceCard extends StatelessWidget {
             key: ValueKey('${image.referenceType}-$isV5'),
             initialValue: image.referenceType,
             isExpanded: true,
+            borderRadius: BorderRadius.circular(14),
             decoration: const InputDecoration(labelText: '参考类型'),
             items: [
               const DropdownMenuItem(

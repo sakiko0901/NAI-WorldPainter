@@ -8,6 +8,7 @@ import 'package:nai_huishi/core/constants/app_constants.dart';
 import 'package:nai_huishi/domain/entities/llm_profile_role.dart';
 import 'package:nai_huishi/domain/entities/llm_provider.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
+import 'package:nai_huishi/presentation/navigation/studio_page_route.dart';
 import 'package:nai_huishi/presentation/pages/llm_provider_manage_page.dart';
 import 'package:nai_huishi/presentation/viewmodels/llm_chat_viewmodel.dart';
 import 'package:nai_huishi/presentation/widgets/floating_toast.dart'
@@ -178,7 +179,9 @@ class _ChatSettingsSheetState extends State<_ChatSettingsSheet>
   Future<void> _manageProviders() async {
     await Navigator.push(
         context,
-        CupertinoPageRoute(
+        studioPageRoute<void>(
+            context: context,
+            name: '/llm-provider-manage',
             builder: (_) => LlmProviderManagePage(vm: widget.vm)));
     if (mounted) setState(() {});
   }
