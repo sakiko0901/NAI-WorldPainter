@@ -486,8 +486,11 @@ void main() {
     await tester.ensureVisible(expand);
     await tester.tap(expand);
     await tester.pumpAndSettle();
-    final editor = find.descendant(
-        of: find.byType(BottomSheet), matching: find.byType(TextField));
+    final page = find.byKey(const ValueKey('expanded-prompt-editor-page'));
+    expect(page, findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(tester.testTextInput.isVisible, isFalse);
+    final editor = find.descendant(of: page, matching: find.byType(TextField));
     await tester.enterText(editor, 'silver hair, blue eyes');
     await tester.tap(find.text('完成'));
     await tester.pumpAndSettle();

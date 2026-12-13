@@ -8,6 +8,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:nai_huishi/core/services/prompt_inline_translation_service.dart';
 import 'package:nai_huishi/core/services/prompt_protection_service.dart';
@@ -19,6 +20,29 @@ import 'package:nai_huishi/core/utils/prompt_zh_to_en_edit.dart';
 import 'package:nai_huishi/domain/entities/tag_completion.dart';
 import 'package:nai_huishi/presentation/widgets/floating_toast.dart';
 import 'package:nai_huishi/presentation/widgets/prompt_inline_translation_overlay.dart';
+
+/// Live state for one-tap Chinese-to-English conversion inside [PromptTagField].
+@immutable
+class PromptZhToEnStatus {
+  const PromptZhToEnStatus({
+    required this.hasChinese,
+    required this.translating,
+  });
+
+  final bool hasChinese;
+  final bool translating;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PromptZhToEnStatus &&
+          runtimeType == other.runtimeType &&
+          hasChinese == other.hasChinese &&
+          translating == other.translating;
+
+  @override
+  int get hashCode => Object.hash(hasChinese, translating);
+}
 
 /// Keeps the native editor and adds a caret-anchored, keyboard-safe suggestion list.
 class PromptTagField extends StatefulWidget {
@@ -42,7 +66,9 @@ class PromptTagField extends StatefulWidget {
       this.enableInlineTranslation = true,
       this.translationService,
       this.protectionScopeKey,
-      this.protectionService});
+      this.protectionService,
+      this.showInlineTranslatePill = true,
+      this.zhToEnStatus});
   final Key? fieldKey;
   final TextEditingController controller;
   final FocusNode? focusNode;
@@ -62,12 +88,14 @@ class PromptTagField extends StatefulWidget {
   final PromptInlineTranslationService? translationService;
   final String? protectionScopeKey;
   final PromptProtectionService? protectionService;
+  final bool showInlineTranslatePill;
+  final ValueNotifier<PromptZhToEnStatus>? zhToEnStatus;
 
   @override
-  State<PromptTagField> createState() => _PromptTagFieldState();
+  State<PromptTagField> createState() => PromptTagFieldState();
 }
 
-class _PromptTagFieldState extends State<PromptTagField>
+class PromptTagFieldState extends State<PromptTagField>
     with WidgetsBindingObserver {
   final _anchor = GlobalKey();
   final _removeButtonKey = GlobalKey();
@@ -194,6 +222,7 @@ class _PromptTagFieldState extends State<PromptTagField>
         [_displayController, _textScroll, _translationState]);
     _lastInlineEnabled = _inlineTranslationActive;
     _hasChineseSegments = _computeHasChinese(widget.controller.text);
+    _syncZhToEnStatus();
     _translationService.addListener(_translationSettingsChanged);
     unawaited(_translationService.initialize());
     _previous = widget.controller.value;
@@ -252,6 +281,7 @@ class _PromptTagFieldState extends State<PromptTagField>
       _previous = widget.controller.value;
       _cancelZhToEnWork();
       _hasChineseSegments = _computeHasChinese(widget.controller.text);
+      _syncZhToEnStatus();
       _activeProtectedIndex = null;
       _syncProtectedRanges(notify: false);
       _dismiss();
@@ -261,9 +291,12 @@ class _PromptTagFieldState extends State<PromptTagField>
     } else if (oldWidget.enabled != widget.enabled ||
         oldWidget.maxLines != widget.maxLines) {
       _hasChineseSegments = _computeHasChinese(widget.controller.text);
+      _syncZhToEnStatus();
       if (oldWidget.protectionService != widget.protectionService) {
         _syncProtectedRanges(notify: false);
       }
+    } else if (oldWidget.zhToEnStatus != widget.zhToEnStatus) {
+      _syncZhToEnStatus();
     } else if (oldWidget.protectionService != widget.protectionService) {
       _syncProtectedRanges(notify: false);
     }
@@ -733,13 +766,46 @@ class _PromptTagFieldState extends State<PromptTagField>
     }
   }
 
-  Future<void> _translateAllChineseSegments() async {
+  void _syncZhToEnStatus() {
+    final notifier = widget.zhToEnStatus;
+    if (notifier == null) return;
+    final next = PromptZhToEnStatus(
+      hasChinese: _hasChineseSegments,
+      translating: _translatingZhToEn,
+    );
+    if (notifier.value == next) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.zhToEnStatus == notifier) {
+          final deferred = PromptZhToEnStatus(
+            hasChinese: _hasChineseSegments,
+            translating: _translatingZhToEn,
+          );
+          if (notifier.value != deferred) {
+            notifier.value = deferred;
+          }
+        }
+      });
+      return;
+    }
+    notifier.value = next;
+  }
+
+  /// Translates every Chinese segment currently inside the prompt box.
+  Future<void> translateAllChineseSegments({bool showEmptyToast = false}) async {
     if (_translatingZhToEn || !widget.enabled || widget.maxLines == 1) return;
     final text = widget.controller.text;
     final segments = parseAllChineseSegments(text);
     if (segments.isEmpty) {
       if (_hasChineseSegments && mounted) {
         setState(() => _hasChineseSegments = false);
+      } else {
+        _hasChineseSegments = false;
+      }
+      _syncZhToEnStatus();
+      if (showEmptyToast && mounted) {
+        showFloatingToast(context, '当前提示词中没有可翻译的中文');
       }
       return;
     }
@@ -748,6 +814,7 @@ class _PromptTagFieldState extends State<PromptTagField>
     final token = CancelToken();
     _zhToEnCancelTokens.add(token);
     setState(() => _translatingZhToEn = true);
+    _syncZhToEnStatus();
 
     try {
       final hits = await _translationService.translateChineseSegmentsToEnglish(
@@ -778,7 +845,13 @@ class _PromptTagFieldState extends State<PromptTagField>
     } finally {
       _zhToEnCancelTokens.remove(token);
       if (mounted) {
-        setState(() => _translatingZhToEn = false);
+        setState(() {
+          _translatingZhToEn = false;
+          _hasChineseSegments = _computeHasChinese(widget.controller.text);
+        });
+        _syncZhToEnStatus();
+      } else {
+        _translatingZhToEn = false;
       }
     }
   }
@@ -887,8 +960,13 @@ class _PromptTagFieldState extends State<PromptTagField>
         }
       }
       final hasZh = _computeHasChinese(value.text);
-      if (hasZh != _hasChineseSegments && mounted) {
-        setState(() => _hasChineseSegments = hasZh);
+      if (hasZh != _hasChineseSegments) {
+        if (mounted) {
+          setState(() => _hasChineseSegments = hasZh);
+        } else {
+          _hasChineseSegments = hasZh;
+        }
+        _syncZhToEnStatus();
       }
     }
 
@@ -1471,7 +1549,8 @@ class _PromptTagFieldState extends State<PromptTagField>
       },
     );
 
-    final showTranslatePill = widget.enabled &&
+    final showTranslatePill = widget.showInlineTranslatePill &&
+        widget.enabled &&
         widget.maxLines != 1 &&
         (_hasChineseSegments || _translatingZhToEn);
 
@@ -1631,7 +1710,7 @@ class _PromptTagFieldState extends State<PromptTagField>
                       child: InkWell(
                         onTap: _translatingZhToEn
                             ? null
-                            : _translateAllChineseSegments,
+                            : translateAllChineseSegments,
                         canRequestFocus: false,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(

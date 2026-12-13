@@ -1,9 +1,13 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:nai_huishi/core/services/prompt_inline_translation_service.dart';
+import 'package:nai_huishi/core/utils/prompt_zh_to_en_edit.dart';
+import 'package:nai_huishi/presentation/navigation/studio_page_route.dart';
+import 'package:nai_huishi/presentation/widgets/prompt_footer.dart';
 import 'package:nai_huishi/presentation/widgets/prompt_tag_field.dart';
 
 /// Shared prompt editing surface for text-to-image and local repainting.
-class PromptEditorField extends StatelessWidget {
+class PromptEditorField extends StatefulWidget {
   const PromptEditorField({
     super.key,
     this.fieldKey,
@@ -15,9 +19,13 @@ class PromptEditorField extends StatelessWidget {
     required this.editorTitle,
     required this.onExpandedSubmit,
     this.enabled = true,
+    this.showFooter = false,
+    this.transparentBackground = false,
+    this.onTransparentBackgroundChanged,
     this.numericEmphasisEnabled = true,
     this.showExpandButton = true,
     this.protectionScopeKey,
+    this.translationService,
   });
 
   final Key? fieldKey;
@@ -29,72 +37,16 @@ class PromptEditorField extends StatelessWidget {
   final String editorTitle;
   final Future<void> Function(String value) onExpandedSubmit;
   final bool enabled;
+  final bool showFooter;
+  final bool transparentBackground;
+  final ValueChanged<bool>? onTransparentBackgroundChanged;
   final bool numericEmphasisEnabled;
   final bool showExpandButton;
   final String? protectionScopeKey;
+  final PromptInlineTranslationService? translationService;
 
   @override
-  Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        PromptTagField(
-          fieldKey: fieldKey,
-          numericEmphasisEnabled: numericEmphasisEnabled,
-          enabled: enabled,
-          controller: controller,
-          focusNode: focusNode,
-          protectionScopeKey: protectionScopeKey,
-          minLines: 6,
-          maxLines: 14,
-          style: TextStyle(fontSize: 14, height: 1.5, color: textColor),
-          decoration: InputDecoration(
-            hintText: hintText,
-            hintStyle: TextStyle(
-              color: Theme.of(context)
-                  .colorScheme
-                  .onSurfaceVariant
-                  .withValues(alpha: 0.55),
-            ),
-            fillColor: Colors.transparent,
-            border: InputBorder.none,
-            focusedBorder: InputBorder.none,
-            enabledBorder: InputBorder.none,
-            contentPadding: EdgeInsets.only(right: showExpandButton ? 48 : 0),
-          ),
-          onChanged: onChanged,
-        ),
-        if (showExpandButton)
-          Positioned(
-            top: 0,
-            right: -4,
-            child: IconButton(
-              onPressed: !enabled
-                  ? null
-                  : () => openExpandedEditor(
-                        context: context,
-                        title: editorTitle,
-                        initialValue: controller.text,
-                        numericEmphasisEnabled: numericEmphasisEnabled,
-                        protectionScopeKey: protectionScopeKey,
-                        onSubmitted: onExpandedSubmit,
-                      ),
-              tooltip: '放大编辑',
-              visualDensity: VisualDensity.standard,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              icon: Icon(
-                CupertinoIcons.arrow_up_left_arrow_down_right,
-                size: 15,
-                color: Theme.of(context)
-                    .colorScheme
-                    .onSurfaceVariant
-                    .withValues(alpha: 0.45),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
+  State<PromptEditorField> createState() => _PromptEditorFieldState();
 
   static Future<void> openExpandedEditor({
     required BuildContext context,
@@ -102,28 +54,154 @@ class PromptEditorField extends StatelessWidget {
     required String initialValue,
     bool numericEmphasisEnabled = true,
     String? protectionScopeKey,
+    PromptInlineTranslationService? translationService,
     required Future<void> Function(String value) onSubmitted,
-  }) =>
-      showModalBottomSheet<void>(
+  }) {
+    // Dismiss any active input focus so opening full-screen edit does not pop the keyboard.
+    FocusManager.instance.primaryFocus?.unfocus();
+    return Navigator.of(context).push<void>(
+      studioPageRoute<void>(
         context: context,
-        isScrollControlled: true,
-        backgroundColor: Colors.transparent,
-        builder: (context) => _ExpandedPromptEditor(
+        name: '/expanded-prompt-editor',
+        builder: (_) => _ExpandedPromptEditorPage(
           title: title,
           initialValue: initialValue,
           numericEmphasisEnabled: numericEmphasisEnabled,
           protectionScopeKey: protectionScopeKey,
+          translationService: translationService,
           onSubmitted: onSubmitted,
         ),
-      );
+      ),
+    );
+  }
 }
 
-class _ExpandedPromptEditor extends StatefulWidget {
-  const _ExpandedPromptEditor({
+class _PromptEditorFieldState extends State<PromptEditorField> {
+  final _tagFieldKey = GlobalKey<PromptTagFieldState>();
+  late final ValueNotifier<PromptZhToEnStatus> _zhToEnStatus;
+
+  @override
+  void initState() {
+    super.initState();
+    _zhToEnStatus = ValueNotifier<PromptZhToEnStatus>(
+      PromptZhToEnStatus(
+        hasChinese: widget.enabled &&
+            parseAllChineseSegments(widget.controller.text).isNotEmpty,
+        translating: false,
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _zhToEnStatus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Stack(
+          children: [
+            PromptTagField(
+              key: _tagFieldKey,
+              fieldKey: widget.fieldKey,
+              numericEmphasisEnabled: widget.numericEmphasisEnabled,
+              enabled: widget.enabled,
+              controller: widget.controller,
+              focusNode: widget.focusNode,
+              protectionScopeKey: widget.protectionScopeKey,
+              translationService: widget.translationService,
+              showInlineTranslatePill: !widget.showFooter,
+              zhToEnStatus: widget.showFooter ? _zhToEnStatus : null,
+              minLines: 6,
+              maxLines: 14,
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.5,
+                color: widget.textColor,
+              ),
+              decoration: InputDecoration(
+                hintText: widget.hintText,
+                hintStyle: TextStyle(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurfaceVariant
+                      .withValues(alpha: 0.55),
+                ),
+                fillColor: Colors.transparent,
+                border: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                contentPadding:
+                    EdgeInsets.only(right: widget.showExpandButton ? 48 : 0),
+              ),
+              onChanged: widget.onChanged,
+            ),
+            if (widget.showExpandButton)
+              Positioned(
+                top: 0,
+                right: -4,
+                child: IconButton(
+                  onPressed: !widget.enabled
+                      ? null
+                      : () => PromptEditorField.openExpandedEditor(
+                            context: context,
+                            title: widget.editorTitle,
+                            initialValue: widget.controller.text,
+                            numericEmphasisEnabled:
+                                widget.numericEmphasisEnabled,
+                            protectionScopeKey: widget.protectionScopeKey,
+                            translationService: widget.translationService,
+                            onSubmitted: widget.onExpandedSubmit,
+                          ),
+                  tooltip: '放大编辑',
+                  visualDensity: VisualDensity.standard,
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints(minWidth: 48, minHeight: 48),
+                  icon: Icon(
+                    CupertinoIcons.arrow_up_left_arrow_down_right,
+                    size: 15,
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurfaceVariant
+                        .withValues(alpha: 0.45),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        if (widget.showFooter)
+          ValueListenableBuilder<PromptZhToEnStatus>(
+            valueListenable: _zhToEnStatus,
+            builder: (context, status, _) => PromptFooter(
+              transparentBackground: widget.transparentBackground,
+              onTransparentBackgroundChanged: widget.enabled
+                  ? widget.onTransparentBackgroundChanged
+                  : null,
+              hasChineseSegments: status.hasChinese,
+              translatingZhToEn: status.translating,
+              onTranslateZhToEn: widget.enabled
+                  ? () => _tagFieldKey.currentState
+                      ?.translateAllChineseSegments(showEmptyToast: true)
+                  : null,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _ExpandedPromptEditorPage extends StatefulWidget {
+  const _ExpandedPromptEditorPage({
     required this.title,
     required this.initialValue,
     required this.numericEmphasisEnabled,
     this.protectionScopeKey,
+    this.translationService,
     required this.onSubmitted,
   });
 
@@ -131,114 +209,128 @@ class _ExpandedPromptEditor extends StatefulWidget {
   final String initialValue;
   final bool numericEmphasisEnabled;
   final String? protectionScopeKey;
+  final PromptInlineTranslationService? translationService;
   final Future<void> Function(String value) onSubmitted;
 
   @override
-  State<_ExpandedPromptEditor> createState() => _ExpandedPromptEditorState();
+  State<_ExpandedPromptEditorPage> createState() =>
+      _ExpandedPromptEditorPageState();
 }
 
-class _ExpandedPromptEditorState extends State<_ExpandedPromptEditor> {
-  late final TextEditingController controller;
+class _ExpandedPromptEditorPageState extends State<_ExpandedPromptEditorPage> {
+  late final TextEditingController _controller;
+  late final FocusNode _focusNode;
+  bool _submitting = false;
 
   @override
   void initState() {
     super.initState();
-    controller = TextEditingController(text: widget.initialValue);
+    _controller = TextEditingController(text: widget.initialValue);
+    _focusNode = FocusNode();
   }
 
   @override
   void dispose() {
-    controller.dispose();
+    _focusNode.dispose();
+    _controller.dispose();
     super.dispose();
+  }
+
+  void _close() {
+    _focusNode.unfocus();
+    Navigator.of(context).pop();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    setState(() => _submitting = true);
+    _focusNode.unfocus();
+    try {
+      await widget.onSubmitted(_controller.text);
+      if (!mounted) return;
+      Navigator.of(context).pop();
+    } finally {
+      if (mounted) {
+        setState(() => _submitting = false);
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final bottom = MediaQuery.viewInsetsOf(context).bottom;
     final theme = Theme.of(context);
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottom),
-      child: Container(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.88,
+    final colors = theme.colorScheme;
+    return Scaffold(
+      key: const ValueKey('expanded-prompt-editor-page'),
+      backgroundColor: theme.scaffoldBackgroundColor,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        scrolledUnderElevation: 0,
+        leading: IconButton(
+          tooltip: '关闭',
+          icon: const Icon(CupertinoIcons.chevron_left),
+          onPressed: _close,
         ),
-        margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-        padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surface,
-          borderRadius: BorderRadius.circular(28),
-          border: Border.all(
-            color: theme.colorScheme.onSurface.withValues(alpha: 0.08),
-          ),
+        title: Text(
+          widget.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
-        child: SafeArea(
-          top: false,
-          child: Column(
-            children: [
-              Container(
-                width: 44,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.onSurfaceVariant.withValues(
-                    alpha: 0.35,
-                  ),
-                  borderRadius: BorderRadius.circular(99),
-                ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: TextButton(
+              onPressed: _submitting ? null : _submit,
+              child: const Text(
+                '完成',
+                style: TextStyle(fontWeight: FontWeight.w700),
               ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      widget.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                        color: theme.colorScheme.onSurface,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(CupertinoIcons.xmark),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: PromptTagField(
-                  controller: controller,
-                  numericEmphasisEnabled: widget.numericEmphasisEnabled,
-                  protectionScopeKey: widget.protectionScopeKey,
-                  autofocus: true,
-                  minLines: null,
-                  maxLines: null,
-                  expands: true,
-                  textAlignVertical: TextAlignVertical.top,
-                  style: const TextStyle(fontSize: 15, height: 1.6),
-                  decoration: const InputDecoration(
-                    hintText: '请输入提示词...',
-                    alignLabelWithHint: true,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: () async {
-                    await widget.onSubmitted(controller.text);
-                    if (!context.mounted) return;
-                    Navigator.of(context).pop();
-                  },
-                  icon: const Icon(CupertinoIcons.check_mark),
-                  label: const Text('完成'),
-                ),
-              ),
-            ],
+            ),
           ),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Divider(
+              height: 1,
+              color: colors.outlineVariant.withValues(alpha: 0.45),
+            ),
+            Expanded(
+              child: PromptTagField(
+                controller: _controller,
+                focusNode: _focusNode,
+                numericEmphasisEnabled: widget.numericEmphasisEnabled,
+                protectionScopeKey: widget.protectionScopeKey,
+                translationService: widget.translationService,
+                autofocus: false,
+                minLines: null,
+                maxLines: null,
+                expands: true,
+                textAlignVertical: TextAlignVertical.top,
+                style: TextStyle(
+                  fontSize: 15,
+                  height: 1.6,
+                  color: colors.onSurface,
+                ),
+                decoration: InputDecoration(
+                  hintText: '请输入提示词...',
+                  hintStyle: TextStyle(
+                    color: colors.onSurfaceVariant.withValues(alpha: 0.55),
+                  ),
+                  alignLabelWithHint: true,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  filled: false,
+                  fillColor: Colors.transparent,
+                  contentPadding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

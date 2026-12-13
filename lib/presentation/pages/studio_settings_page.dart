@@ -3,12 +3,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:nai_huishi/core/di/injection.dart';
 import 'package:nai_huishi/core/services/prompt_inline_translation_service.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
 import 'package:nai_huishi/presentation/pages/theme_appearance_page.dart';
-import 'package:nai_huishi/presentation/viewmodels/generation_viewmodel.dart';
-import 'package:nai_huishi/presentation/widgets/emphasis_controller.dart';
 import 'package:nai_huishi/presentation/widgets/floating_toast.dart';
 
 /// Unified Tools settings page combining prompt editor controls, online
@@ -89,13 +86,6 @@ class _StudioSettingsPageState extends State<StudioSettingsPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final generationVm =
-        sl.isRegistered<GenerationViewModel>() ? sl<GenerationViewModel>() : null;
-    final listenables = <Listenable>[
-      _translation,
-      EmphasisController.enabled,
-      if (generationVm != null) generationVm,
-    ];
 
     return Scaffold(
       appBar: AppBar(
@@ -111,11 +101,10 @@ class _StudioSettingsPageState extends State<StudioSettingsPage> {
         children: [
           _sectionHeading(context, '提示词编辑'),
           ListenableBuilder(
-            listenable: Listenable.merge(listenables),
+            listenable: _translation,
             builder: (context, _) {
               final inlineEnabled = _translation.enabled;
               final autoZhToEn = _translation.autoZhToEnEnabled;
-              final highlighted = EmphasisController.enabled.value;
               final spacing = _translation.lineSpacing;
               final isDefaultSpacing =
                   (spacing - PromptInlineTranslationService.defaultLineSpacing)
@@ -143,44 +132,14 @@ class _StudioSettingsPageState extends State<StudioSettingsPage> {
                         _divider(colors),
                         SwitchListTile.adaptive(
                           key: const ValueKey('settings-auto-zh-to-en-switch'),
-                          title: const Text('中译英'),
+                          title: const Text('输入“,”自动翻译成英文'),
                           subtitle: const Text(
-                            '输入逗号或换行时自动转换中文片段，也支持右下角一键转换',
+                            '输入逗号（, / ，）或换行时自动转换中文片段；关闭后仍可在提示词框右下角点击“中译英”手动转换',
                           ),
                           value: autoZhToEn,
                           onChanged: (v) =>
                               _save(_translation.update(autoZhToEnEnabled: v)),
                         ),
-                        _divider(colors),
-                        SwitchListTile.adaptive(
-                          key: const ValueKey(
-                            'settings-emphasis-highlight-switch',
-                          ),
-                          title: const Text('强调高亮'),
-                          subtitle: const Text(
-                            '按 NAI 权重语法用橙/蓝色底色标出增减权片段',
-                          ),
-                          value: highlighted,
-                          onChanged: (v) {
-                            EmphasisController.enabled.value = v;
-                            _save(
-                              _translation.update(emphasisHighlightEnabled: v),
-                            );
-                          },
-                        ),
-                        if (generationVm != null) ...[
-                          _divider(colors),
-                          SwitchListTile.adaptive(
-                            key: const ValueKey(
-                              'settings-transparent-background-switch',
-                            ),
-                            title: const Text('透明背景'),
-                            subtitle: const Text('生成时自动附带透明背景请求'),
-                            value: generationVm.transparentBackground,
-                            onChanged: (v) =>
-                                generationVm.updateTransparentBackground(v),
-                          ),
-                        ],
                         _divider(colors),
                         Padding(
                           padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
@@ -273,7 +232,6 @@ class _StudioSettingsPageState extends State<StudioSettingsPage> {
                                   inlineActive: inlineEnabled,
                                 ),
                                 inlineEnabled: inlineEnabled,
-                                emphasisHighlighted: highlighted,
                               ),
                             ],
                           ),
@@ -346,12 +304,10 @@ class _LineSpacingPreview extends StatelessWidget {
   const _LineSpacingPreview({
     required this.totalLineHeight,
     required this.inlineEnabled,
-    required this.emphasisHighlighted,
   });
 
   final double totalLineHeight;
   final bool inlineEnabled;
-  final bool emphasisHighlighted;
 
   static const _line1 = '1girl, blue_hair,';
   static const _line2 = 'white_dress, sunset';
@@ -386,12 +342,7 @@ class _LineSpacingPreview extends StatelessWidget {
       leadingDistribution: TextLeadingDistribution.even,
       forceStrutHeight: true,
     );
-    final spans = emphasisHighlighted
-        ? emphasisSpans('1.2::$_line1::\n$_line2')
-        : null;
-    final displayText = emphasisHighlighted
-        ? '1.2::$_line1::\n$_line2'
-        : '$_line1\n$_line2';
+    const displayText = '$_line1\n$_line2';
 
     return Container(
       key: const ValueKey('settings-line-spacing-preview'),
@@ -410,7 +361,6 @@ class _LineSpacingPreview extends StatelessWidget {
         foregroundPainter: inlineEnabled
             ? _LineSpacingPreviewTranslationPainter(
                 text: displayText,
-                spans: spans,
                 baseStyle: baseStyle,
                 strutStyle: strutStyle,
                 baseFontSize: fontSize,
@@ -424,8 +374,7 @@ class _LineSpacingPreview extends StatelessWidget {
         child: RichText(
           text: TextSpan(
             style: baseStyle,
-            children: spans,
-            text: spans == null ? displayText : null,
+            text: displayText,
           ),
           strutStyle: strutStyle,
         ),
@@ -437,7 +386,6 @@ class _LineSpacingPreview extends StatelessWidget {
 class _LineSpacingPreviewTranslationPainter extends CustomPainter {
   const _LineSpacingPreviewTranslationPainter({
     required this.text,
-    required this.spans,
     required this.baseStyle,
     required this.strutStyle,
     required this.baseFontSize,
@@ -449,7 +397,6 @@ class _LineSpacingPreviewTranslationPainter extends CustomPainter {
   });
 
   final String text;
-  final List<TextSpan>? spans;
   final TextStyle baseStyle;
   final StrutStyle strutStyle;
   final double baseFontSize;
@@ -464,8 +411,7 @@ class _LineSpacingPreviewTranslationPainter extends CustomPainter {
     final painter = TextPainter(
       text: TextSpan(
         style: baseStyle,
-        children: spans,
-        text: spans == null ? text : null,
+        text: text,
       ),
       strutStyle: strutStyle,
       textDirection: TextDirection.ltr,

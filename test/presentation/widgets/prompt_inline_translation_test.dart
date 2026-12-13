@@ -9,7 +9,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nai_huishi/core/di/injection.dart';
 import 'package:nai_huishi/core/services/prompt_inline_translation_service.dart';
 import 'package:nai_huishi/core/services/prompt_protection_service.dart';
 import 'package:nai_huishi/core/services/tag_completion_service.dart';
@@ -19,15 +18,12 @@ import 'package:nai_huishi/data/datasources/remote/free_translation_service.dart
 import 'package:nai_huishi/domain/entities/tag_completion.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
 import 'package:nai_huishi/presentation/pages/studio_settings_page.dart';
-import 'package:nai_huishi/presentation/viewmodels/generation_viewmodel.dart';
 import 'package:nai_huishi/presentation/widgets/emphasis_controller.dart';
 import 'package:nai_huishi/presentation/widgets/frosted_surface.dart';
 import 'package:nai_huishi/presentation/widgets/prompt_editor_field.dart';
 import 'package:nai_huishi/presentation/widgets/prompt_inline_translation_overlay.dart';
 import 'package:nai_huishi/presentation/widgets/prompt_tag_field.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
-import '../../support/frontend_generation_fake.dart';
 
 class _SilentCompletion extends TagCompletionService {
   @override
@@ -266,18 +262,26 @@ void main() {
     });
 
     testWidgets(
-        'expanded editor keeps header clean without footer buttons or inline header toggles',
+        'full-screen expanded editor opens clean without footer buttons or popping keyboard',
         (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+
       await tester.runAsync(
         () => PromptInlineTranslationService.instance
             .update(enabled: true, onlineEnabled: false),
       );
+      final focusNode = FocusNode();
+      addTearDown(focusNode.dispose);
       await tester.pumpWidget(
         MaterialApp(
           theme: buildNaiHuishiTheme(Brightness.dark),
           home: Scaffold(
             body: PromptEditorField(
               controller: controller..text = 'blue sky',
+              focusNode: focusNode,
               hintText: '',
               onChanged: (_) {},
               textColor: Colors.white,
@@ -287,19 +291,30 @@ void main() {
           ),
         ),
       );
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      expect(focusNode.hasFocus, isTrue);
+      expect(tester.testTextInput.isVisible, isTrue);
+
       await tester.tap(find.byTooltip('放大编辑'));
       await tester.pumpAndSettle();
 
-      final sheet = find.byType(BottomSheet);
-      expect(find.descendant(of: sheet, matching: find.text('行间译文')),
+      expect(focusNode.hasFocus, isFalse);
+      expect(find.byType(BottomSheet), findsNothing);
+      final page = find.byKey(const ValueKey('expanded-prompt-editor-page'));
+      expect(page, findsOneWidget);
+      expect(tester.getSize(page), const Size(393, 852));
+      expect(tester.testTextInput.isVisible, isFalse);
+
+      expect(find.descendant(of: page, matching: find.text('行间译文')),
           findsNothing);
-      expect(find.descendant(of: sheet, matching: find.text('中译英')),
+      expect(find.descendant(of: page, matching: find.text('中译英')),
           findsNothing);
-      expect(find.descendant(of: sheet, matching: find.text('透明背景')),
+      expect(find.descendant(of: page, matching: find.text('透明背景')),
           findsNothing);
-      expect(find.descendant(of: sheet, matching: find.text('强调高亮')),
+      expect(find.descendant(of: page, matching: find.text('强调高亮')),
           findsNothing);
-      expect(find.descendant(of: sheet, matching: find.byType(TextField)),
+      expect(find.descendant(of: page, matching: find.byType(TextField)),
           findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
@@ -432,6 +447,164 @@ void main() {
       expect(adapter.requests, 1);
       expect(controller.text, '1girl, 1.3::blue hair::, smile');
       expect(find.text('中→英'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets(
+        'PromptEditorField footer 中译英 button translates one-tap and respects auto comma toggle',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await tester.runAsync(() async {
+        final file = File('C:/Windows/Fonts/msyh.ttc');
+        if (await file.exists()) {
+          final bytes = await file.readAsBytes();
+          await (FontLoader('Microsoft YaHei')
+                ..addFont(Future.value(ByteData.sublistView(bytes))))
+              .load();
+        }
+      });
+
+      final catalog = _FakeCatalog(
+        const {'1girl': '单人女性', 'blue hair': '蓝发', 'smile': '微笑'},
+        zhToEnMap: const {'蓝发': 'blue hair'},
+      );
+      final adapter = _MapAdapter(const {'微笑': 'smile'});
+      final service = PromptInlineTranslationService(
+        catalog: catalog,
+        remote: FreeTranslationService(dio: Dio()..httpClientAdapter = adapter),
+        supportDirectory: () async => tempDir,
+        loadPreferences: false,
+        persistCache: false,
+      )..enabled = true;
+      await service.initialize();
+      addTearDown(service.dispose);
+
+      controller.text = '1girl, 蓝发,';
+      bool transparentBg = false;
+      final capture = GlobalKey();
+      final baseTheme = buildNaiHuishiTheme(Brightness.dark);
+      final fontAvailable = File('C:/Windows/Fonts/msyh.ttc').existsSync();
+      final theme = fontAvailable
+          ? baseTheme.copyWith(
+              textTheme: baseTheme.textTheme.apply(
+                fontFamily: 'Microsoft YaHei',
+              ),
+              appBarTheme: baseTheme.appBarTheme.copyWith(
+                titleTextStyle: baseTheme.appBarTheme.titleTextStyle?.copyWith(
+                  fontFamily: 'Microsoft YaHei',
+                ),
+              ),
+            )
+          : baseTheme;
+
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) => RepaintBoundary(
+            key: capture,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: theme,
+              home: Scaffold(
+                body: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    FrostedSurface(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text('正向提示词', style: theme.textTheme.titleSmall),
+                          const SizedBox(height: 12),
+                          PromptEditorField(
+                            controller: controller,
+                            translationService: service,
+                            showFooter: true,
+                            transparentBackground: transparentBg,
+                            onTransparentBackgroundChanged: (v) =>
+                                setState(() => transparentBg = v),
+                            hintText: '描述画面、风格与构图',
+                            onChanged: (_) {},
+                            textColor: theme.colorScheme.onSurface,
+                            editorTitle: '正向提示词',
+                            onExpandedSubmit: (v) async => controller.text = v,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+
+      Future<void> savePreview(String name) async {
+        await tester.runAsync(() async {
+          final boundary = capture.currentContext!.findRenderObject()!
+              as RenderRepaintBoundary;
+          final image = await boundary.toImage(pixelRatio: 2);
+          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+          final file = File('build/frontend-preview/$name');
+          await file.parent.create(recursive: true);
+          await file.writeAsBytes(bytes!.buffer.asUint8List());
+          image.dispose();
+        });
+      }
+
+      // Duplicate floating pill is suppressed when PromptFooter owns 中译英.
+      expect(find.text('中→英'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('prompt-footer-transparent-background')),
+        findsOneWidget,
+      );
+      final zhButton = find.byKey(const ValueKey('prompt-footer-zh-to-en'));
+      expect(zhButton, findsOneWidget);
+
+      await savePreview('prompt-editor-footer-dark.png');
+
+      // With autoZhToEnEnabled == false, typing ',' does not auto-translate.
+      await tester.enterText(find.byType(TextField), '1girl, 蓝发,');
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(controller.text, '1girl, 蓝发,');
+
+      // Tapping bottom-right 中译英 converts Chinese in one tap.
+      await tester.tap(zhButton);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump();
+      expect(controller.text, '1girl, blue hair,');
+
+      // Tapping again with no Chinese displays toast feedback.
+      await tester.tap(zhButton);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('当前提示词中没有可翻译的中文'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+
+      // Enabling 输入“,”自动翻译成英文 activates comma auto-translation.
+      await service.update(autoZhToEnEnabled: true);
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), '1girl, blue hair, 微笑');
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), '1girl, blue hair, 微笑,');
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump();
+      expect(controller.text, '1girl, blue hair, smile,');
+
+      // Open full-screen expanded editor from footer host and save preview.
+      await tester.tap(find.byTooltip('放大编辑'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('expanded-prompt-editor-page')),
+        findsOneWidget,
+      );
+      expect(tester.testTextInput.isVisible, isFalse);
+      await savePreview('expanded-prompt-editor-dark.png');
+
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -867,14 +1040,6 @@ void main() {
     testWidgets(
         'StudioSettingsPage edits all prompt controls, fits 320dp, and renders previews',
         (tester) async {
-      await sl.reset();
-      final generation = FrontendGenerationFake();
-      sl.registerSingleton<GenerationViewModel>(generation);
-      addTearDown(() async {
-        await sl.reset();
-        generation.dispose();
-      });
-
       await tester.runAsync(() async {
         final file = File('C:/Windows/Fonts/msyh.ttc');
         if (await file.exists()) {
@@ -958,28 +1123,28 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(
+        find.byKey(const ValueKey('settings-emphasis-highlight-switch')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('settings-transparent-background-switch')),
+        findsNothing,
+      );
+      expect(find.text('强调高亮'), findsNothing);
+      expect(find.text('透明背景'), findsNothing);
+      expect(find.text('输入“,”自动翻译成英文'), findsOneWidget);
+
       await tester.tap(
         find.byKey(const ValueKey('settings-inline-translation-switch')),
       );
       await tester.tap(
         find.byKey(const ValueKey('settings-auto-zh-to-en-switch')),
       );
-      await tester.tap(
-        find.byKey(const ValueKey('settings-emphasis-highlight-switch')),
-      );
-      await tester.tap(
-        find.byKey(const ValueKey('settings-transparent-background-switch')),
-      );
       await tester.pumpAndSettle();
 
       expect(PromptInlineTranslationService.instance.enabled, isTrue);
       expect(PromptInlineTranslationService.instance.autoZhToEnEnabled, isTrue);
-      expect(EmphasisController.enabled.value, isTrue);
-      expect(
-        PromptInlineTranslationService.instance.emphasisHighlightEnabled,
-        isTrue,
-      );
-      expect(generation.transparentBackground, isTrue);
 
       final sliderFinder =
           find.byKey(const ValueKey('settings-line-spacing-slider'));

@@ -281,25 +281,28 @@ void main() {
     await tester.pump();
     expect(find.text('参考图像'), findsNothing);
     expect(find.text('soft light, blue sky'), findsOneWidget);
-    expect(find.text('透明背景'), findsNothing);
+    final footerTransparent =
+        find.byKey(const ValueKey('prompt-footer-transparent-background'));
+    final footerZhToEn =
+        find.byKey(const ValueKey('prompt-footer-zh-to-en'));
+    expect(footerTransparent, findsOneWidget);
+    expect(footerZhToEn, findsOneWidget);
+    await tester.ensureVisible(footerTransparent);
+    await tester.pumpAndSettle();
+    await tester.tap(footerTransparent);
+    await tester.pump();
+    expect(vm.transparentBackground, true);
+
     await tester.tap(find.byTooltip('生成参数'));
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('generation-transparent-background')),
+        findsNothing);
     final settingsScrollable = find
         .descendant(
           of: find.byKey(const ValueKey('generation-settings-page')),
           matching: find.byType(Scrollable),
         )
         .first;
-    final transparentToggle =
-        find.byKey(const ValueKey('generation-transparent-background'));
-    await tester.scrollUntilVisible(
-      transparentToggle,
-      200,
-      scrollable: settingsScrollable,
-    );
-    await tester.tap(transparentToggle);
-    await tester.pump();
-    expect(vm.transparentBackground, true);
     expect(vm.prompt, 'soft light, blue sky');
     final refHeading = find.text('参考图像');
     await tester.scrollUntilVisible(

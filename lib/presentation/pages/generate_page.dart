@@ -734,6 +734,9 @@ class _GeneratePageState extends State<GeneratePage> {
   }) {
     return PromptEditorField(
       controller: controller,
+      showFooter: identical(controller, _promptController),
+      transparentBackground: _vm.transparentBackground,
+      onTransparentBackgroundChanged: _vm.updateTransparentBackground,
       numericEmphasisEnabled: _numericEmphasisEnabled,
       focusNode: focusNode,
       hintText: hintText,
@@ -1866,22 +1869,6 @@ class _GenerationSettingsPage extends StatelessWidget {
                       const SizedBox(height: 24),
                       Text('高级参数',
                           style: Theme.of(context).textTheme.titleMedium),
-                      const SizedBox(height: 12),
-                      SwitchListTile.adaptive(
-                        key: const ValueKey('generation-transparent-background'),
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('透明背景',
-                            style: TextStyle(
-                                fontSize: 15, fontWeight: FontWeight.w700)),
-                        subtitle: Text(
-                          '生成时自动请求透明背景',
-                          style: TextStyle(
-                              fontSize: 12, color: colors.onSurfaceVariant),
-                        ),
-                        value: vm.transparentBackground,
-                        onChanged: (value) =>
-                            vm.updateTransparentBackground(value),
-                      ),
                       const SizedBox(height: 12),
                       const AdvancedParametersPage(embedded: true),
                     ],

@@ -1921,6 +1921,10 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
                     ? 'inpaint-negative-prompt'
                     : 'inpaint-positive-prompt'),
                 controller: negative ? _negativeController : _promptController,
+                showFooter: !negative,
+                transparentBackground: _generation.inpaintTransparentBackground,
+                onTransparentBackgroundChanged: (value) => _generation
+                    .updateTransparentBackground(value, inpaint: true),
                 numericEmphasisEnabled: EmphasisController.modelSupportsNumeric(
                   _generation.currentModelOption?.actualModel ??
                       _generation.selectedModel,
@@ -3100,19 +3104,6 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
                       disabledOriginalImage: value);
                 });
                 unawaited(_persistDraftNow());
-              },
-      ),
-      SwitchListTile.adaptive(
-        key: const ValueKey('inpaint-transparent-background'),
-        contentPadding: EdgeInsets.zero,
-        title: const Text('透明背景', style: TextStyle(fontSize: 13)),
-        value: _generation.inpaintTransparentBackground,
-        onChanged: _busy
-            ? null
-            : (value) {
-                setState(() {
-                  _generation.updateTransparentBackground(value, inpaint: true);
-                });
               },
       ),
     ]);
