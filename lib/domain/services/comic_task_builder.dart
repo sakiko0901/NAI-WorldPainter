@@ -29,7 +29,7 @@ class ComicTaskBuilder {
       model: project.model,
       endpointId: project.endpointId,
       protocol: project.protocol.isEmpty
-          ? AppConstants.novelAiChatCompletionsProtocol
+          ? AppConstants.novelAiOfficialProtocol
           : project.protocol,
       prompt: prompt,
       negativePrompt: project.negativePrompt.trim().isEmpty

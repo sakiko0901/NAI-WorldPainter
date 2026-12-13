@@ -168,7 +168,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('LeftToRightReveal bypasses ShaderMask under reduceMotion and when complete',
+  testWidgets(
+      'LeftToRightReveal clips only while moving, without a shader layer',
       (tester) async {
     final controller = AnimationController(
       vsync: tester,
@@ -207,10 +208,16 @@ void main() {
     );
     controller.value = 0.5;
     await tester.pump();
-    expect(find.byType(ShaderMask), findsOneWidget);
+    expect(find.byType(ShaderMask), findsNothing);
+    final clip = find.descendant(
+      of: find.byType(LeftToRightReveal),
+      matching: find.byType(ClipRect),
+    );
+    expect(tester.widget<ClipRect>(clip).clipBehavior, Clip.hardEdge);
 
     controller.value = 1.0;
     await tester.pump();
+    expect(tester.widget<ClipRect>(clip).clipBehavior, Clip.none);
     expect(find.byType(ShaderMask), findsNothing);
     expect(tester.takeException(), isNull);
   });

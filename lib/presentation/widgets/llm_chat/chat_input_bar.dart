@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
@@ -8,6 +7,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
 import 'package:nai_huishi/core/services/app_update_install_guard.dart';
+import 'package:nai_huishi/core/utils/image_utils.dart';
 import 'package:nai_huishi/presentation/widgets/frosted_surface.dart';
 import 'package:nai_huishi/presentation/widgets/studio_popup_menu.dart';
 import 'chat_model_menu.dart';
@@ -160,12 +160,8 @@ class _ChatInputBarState extends State<ChatInputBar>
     try {
       final picked = await ImagePicker()
           .pickMultiImage(imageQuality: 85, maxWidth: 1920, maxHeight: 1920);
-      final images = <String>[];
-      final paths = <String>[];
-      for (final item in picked.take(remaining)) {
-        images.add(base64Encode(await File(item.path).readAsBytes()));
-        paths.add(item.path);
-      }
+      final paths = picked.take(remaining).map((item) => item.path).toList();
+      final images = await ImageUtils.readBase64Images(paths);
       if (!mounted) return;
       setState(() {
         _pendingImages.addAll(images);

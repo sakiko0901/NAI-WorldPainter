@@ -1,5 +1,7 @@
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -232,6 +234,14 @@ class VibeEncodingRepositoryImpl implements VibeEncodingRepository {
   }
 
   Future<String> _createThumbnail(String sourceImagePath) async {
+    final jpg = await compute(_thumbnailJpg, sourceImagePath);
+    final directory = await _vibeDirectory();
+    final path = p.join(directory.path, '${_uuid.v4()}.jpg');
+    await File(path).writeAsBytes(jpg);
+    return path;
+  }
+
+  static Future<Uint8List> _thumbnailJpg(String sourceImagePath) async {
     final bytes = await File(sourceImagePath).readAsBytes();
     final decoded = img.decodeImage(bytes);
     if (decoded == null) throw Exception('图片格式无法读取');
@@ -242,11 +252,7 @@ class VibeEncodingRepositoryImpl implements VibeEncodingRepository {
             height: decoded.height > decoded.width ? 512 : null,
           )
         : decoded;
-    final jpg = img.encodeJpg(resized, quality: 82);
-    final directory = await _vibeDirectory();
-    final path = p.join(directory.path, '${_uuid.v4()}.jpg');
-    await File(path).writeAsBytes(jpg);
-    return path;
+    return img.encodeJpg(resized, quality: 82);
   }
 
   Future<Directory> _vibeDirectory() async {

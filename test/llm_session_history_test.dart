@@ -131,6 +131,24 @@ void main() {
     return viewModel;
   }
 
+  test('long history decodes in chronological order and keeps its title',
+      () async {
+    await seed('long', title: 'Long history');
+    await message('long', 'first');
+    expect(await local.hasSingleMessage('long'), isTrue);
+    for (var i = 0; i < 80; i++) {
+      await message('long', 'row $i', created: 4000 + i);
+    }
+    expect(await local.hasSingleMessage('long'), isFalse);
+    await chat.saveUserMessage(sessionId: 'long', userText: 'next');
+    final rows = await local.listMessages('long');
+    expect(rows.length, 82);
+    expect(rows.first.content, 'first');
+    expect(rows[80].content, 'row 79');
+    expect(rows.last.content, 'next');
+    expect((await local.getSession('long'))!.title, 'Long history');
+  });
+
   test('keeps streamed prose and resumes with the persisted choice details',
       () async {
     final api = RecordingLlmApiService(

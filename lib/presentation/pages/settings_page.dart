@@ -4,14 +4,16 @@ import 'package:nai_huishi/presentation/widgets/studio_entrance.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:nai_huishi/presentation/pages/watermark_page.dart';
 import 'package:flutter/material.dart';
+import 'package:nai_huishi/core/constants/api_constants.dart';
 import 'package:nai_huishi/core/constants/app_constants.dart';
 import 'package:nai_huishi/core/di/injection.dart';
 import 'package:nai_huishi/core/services/app_update_service.dart';
 import 'package:nai_huishi/data/datasources/local/official_novelai_token_store.dart';
 import 'package:nai_huishi/data/datasources/remote/official_novelai_api_service.dart';
+import 'package:nai_huishi/domain/entities/api_endpoint.dart';
 import 'package:nai_huishi/domain/entities/generation_task.dart';
 import 'package:nai_huishi/domain/entities/app_update.dart';
-import 'package:nai_huishi/domain/entities/novelai_connection.dart';
+import 'package:nai_huishi/domain/entities/official_novelai_profile.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
 import 'package:nai_huishi/presentation/navigation/character_reference_library_route.dart';
 import 'package:nai_huishi/presentation/navigation/studio_page_route.dart';
@@ -24,7 +26,7 @@ import 'package:nai_huishi/presentation/pages/director_tools_page.dart';
 import 'package:nai_huishi/presentation/pages/image_tag_page.dart';
 import 'package:nai_huishi/presentation/pages/official_upscale_page.dart';
 import 'package:nai_huishi/presentation/pages/online_gallery_page.dart';
-import 'package:nai_huishi/presentation/pages/theme_appearance_page.dart';
+import 'package:nai_huishi/presentation/pages/studio_settings_page.dart';
 import 'package:nai_huishi/presentation/pages/tag_completion_settings_page.dart';
 import 'package:nai_huishi/presentation/pages/vibe_encoding_library_page.dart';
 import 'package:nai_huishi/presentation/viewmodels/generation_viewmodel.dart';
@@ -33,7 +35,7 @@ import 'package:nai_huishi/presentation/widgets/tools/tools_quota_card.dart';
 import 'package:nai_huishi/presentation/widgets/frosted_surface.dart';
 import 'package:nai_huishi/presentation/widgets/studio_background.dart';
 
-class SettingsPage extends StatefulWidget {
+class SettingsPage extends StatelessWidget {
   final VoidCallback? onNavigateToGenerate;
   final AppearanceMode appearanceMode;
   final ValueChanged<AppearanceMode> onAppearanceChanged;
@@ -48,105 +50,6 @@ class SettingsPage extends StatefulWidget {
     this.frostedGlassEnabled = true,
     this.onFrostedGlassChanged,
   });
-
-  @override
-  State<SettingsPage> createState() => _SettingsPageState();
-}
-
-class _SettingsPageState extends State<SettingsPage> {
-  late final SettingsViewModel _vm;
-  OfficialNovelAiV5Usage? _v5Usage;
-  bool _v5Loading = false;
-  String? _v5Error;
-  int? _anlas;
-  bool _v5TokenConfigured = false;
-  bool _settingsLoaded = false;
-
-  bool get _isCustomNovelAiChannel {
-    if (!_settingsLoaded) return false;
-    final official = _vm.endpoints(ImageProviderType.novelAi).where(
-        (endpoint) => endpoint.id == AppConstants.novelAiOfficialEndpointId);
-    return official.isNotEmpty &&
-        NovelAiConnection.isCustomBaseUrl(official.first.baseUrl);
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _vm = sl<SettingsViewModel>();
-    _vm.addListener(_onVmChanged);
-    _load();
-  }
-
-  Future<void> _load() async {
-    await _vm.loadSettings();
-    if (!mounted) return;
-    setState(() => _settingsLoaded = true);
-    await _loadV5Usage();
-  }
-
-  /// 汇总官方 V5 体力与 Anlas；缺少 Token 或字段时显示不可用状态。
-  Future<void> _loadV5Usage() async {
-    if (!_settingsLoaded || _isCustomNovelAiChannel) return;
-    if (_v5Loading) return;
-    _v5Loading = true;
-    if (mounted) {
-      setState(() => _v5Error = null);
-    }
-    try {
-      final token = await sl<OfficialNovelAiTokenStore>().read();
-      if (!mounted || _isCustomNovelAiChannel) return;
-      if (token == null || token.trim().isEmpty) {
-        if (mounted) {
-          setState(() {
-            _v5TokenConfigured = false;
-            _v5Usage = null;
-            _v5Error = null;
-            _anlas = null;
-          });
-        }
-        return;
-      }
-      if (mounted) setState(() => _v5TokenConfigured = true);
-      final usage = await sl<OfficialNovelAiApiService>().fetchV5Usage(token);
-      if (mounted && !_isCustomNovelAiChannel) {
-        setState(() {
-          _v5Usage = usage;
-          _anlas = usage?.totalAnlas;
-          _v5Error = null;
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          // Keep credential and server details out of the tools summary.
-          _v5Usage = null;
-          _anlas = null;
-          _v5Error = '查询失败';
-        });
-      }
-    } finally {
-      _v5Loading = false;
-      if (mounted) setState(() {});
-    }
-  }
-
-  void _onVmChanged() {
-    if (!mounted) return;
-    setState(() {
-      if (_isCustomNovelAiChannel) {
-        _v5Usage = null;
-        _anlas = null;
-        _v5TokenConfigured = false;
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _vm.removeListener(_onVmChanged);
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -165,29 +68,7 @@ class _SettingsPageState extends State<SettingsPage> {
           padding: EdgeInsets.fromLTRB(
               16, insets.top, 16, 32 + MediaQuery.paddingOf(context).bottom),
           children: [
-            _SettingsGroup(
-              title: 'API 配置',
-              children: [
-                _SettingsTile(
-                  icon: CupertinoIcons.cube_box,
-                  title: 'API 配置',
-                  subtitle: 'NovelAI / GPT / Nano Banana 中转站与模型',
-                  onTap: () => Navigator.of(context)
-                      .push(
-                        studioPageRoute<void>(
-                          context: context,
-                          name: '/api-config',
-                          builder: (_) => const ApiConfigPage(),
-                        ),
-                      )
-                      .then((_) => _loadV5Usage()),
-                ),
-              ],
-            ),
-            if (!_isCustomNovelAiChannel && _v5TokenConfigured) ...[
-              const SizedBox(height: 18),
-              _buildV5UsageCard(),
-            ],
+            const _ApiSettingsSection(),
             const SizedBox(height: 18),
             _SettingsGroup(
               title: '创作扩展',
@@ -213,7 +94,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       context: context,
                       name: '/image-tag',
                       builder: (_) => ImageTagPage(
-                        onNavigateToGenerate: widget.onNavigateToGenerate,
+                        onNavigateToGenerate: onNavigateToGenerate,
                       ),
                     ),
                   ),
@@ -245,7 +126,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       context: context,
                       name: '/online-gallery',
                       builder: (_) => OnlineGalleryScreen(
-                        onNavigateToGenerate: widget.onNavigateToGenerate,
+                        onNavigateToGenerate: onNavigateToGenerate,
                       ),
                     ),
                   ),
@@ -281,8 +162,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   onTap: () async {
                     final applied = await openCharacterReferenceLibrary(
                         context, sl<GenerationViewModel>());
-                    if (applied && mounted) {
-                      widget.onNavigateToGenerate?.call();
+                    if (applied && context.mounted) {
+                      onNavigateToGenerate?.call();
                     }
                   },
                 ),
@@ -332,21 +213,21 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             const SizedBox(height: 18),
             _SettingsGroup(
-              title: '主题与外观',
+              title: '设置',
               children: [
                 _SettingsTile(
-                  icon: CupertinoIcons.paintbrush_fill,
-                  title: '主题与外观',
-                  subtitle: '亮色、暗色、咖啡纸与毛玻璃效果',
+                  icon: CupertinoIcons.slider_horizontal_3,
+                  title: '设置',
+                  subtitle: '行间译文、中译英、行间距与主题外观',
                   onTap: () => Navigator.of(context).push(
                     studioPageRoute<void>(
                       context: context,
-                      name: '/theme-appearance',
-                      builder: (_) => ThemeAppearancePage(
-                        appearanceMode: widget.appearanceMode,
-                        onAppearanceChanged: widget.onAppearanceChanged,
-                        frostedGlassEnabled: widget.frostedGlassEnabled,
-                        onFrostedGlassChanged: widget.onFrostedGlassChanged,
+                      name: '/studio-settings',
+                      builder: (_) => StudioSettingsPage(
+                        appearanceMode: appearanceMode,
+                        onAppearanceChanged: onAppearanceChanged,
+                        frostedGlassEnabled: frostedGlassEnabled,
+                        onFrostedGlassChanged: onFrostedGlassChanged,
                       ),
                     ),
                   ),
@@ -384,6 +265,187 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         )),
       ),
+    );
+  }
+}
+
+class _ApiSettingsSection extends StatefulWidget {
+  const _ApiSettingsSection();
+
+  @override
+  State<_ApiSettingsSection> createState() => _ApiSettingsSectionState();
+}
+
+// Quota and profile changes must not rebuild the whole scrollable tool list.
+class _ApiSettingsSectionState extends State<_ApiSettingsSection>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  late final SettingsViewModel _vm;
+  OfficialNovelAiV5Usage? _v5Usage;
+  bool _v5Loading = false;
+  String? _v5Error;
+  int? _anlas;
+  bool _v5TokenConfigured = false;
+  bool _settingsLoaded = false;
+  String? _loadedOfficialProfileKey;
+  String? _v5LoadingProfileKey;
+  int _v5RequestVersion = 0;
+
+  ApiEndpoint? get _officialEndpoint {
+    final endpoints = _vm.endpoints(ImageProviderType.novelAi);
+    for (final endpoint in endpoints) {
+      if (endpoint.id == AppConstants.novelAiOfficialEndpointId) {
+        return endpoint;
+      }
+    }
+    return endpoints.isNotEmpty ? endpoints.first : null;
+  }
+
+  OfficialNovelAiProfile? get _activeOfficialProfile =>
+      _officialEndpoint?.effectiveActiveOfficialProfile;
+
+  String _profileKey(OfficialNovelAiProfile? profile) =>
+      '${profile?.id ?? OfficialNovelAiProfile.defaultId}|${profile?.normalizedBaseUrl ?? ApiConstants.officialImageBaseUrl}';
+
+  bool get _isCustomNovelAiChannel {
+    if (!_settingsLoaded) return false;
+    return _activeOfficialProfile?.isCustomBaseUrl ?? false;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _vm = sl<SettingsViewModel>();
+    _vm.addListener(_onVmChanged);
+    _load();
+  }
+
+  Future<void> _load() async {
+    await _vm.loadSettings();
+    if (!mounted) return;
+    _settingsLoaded = true;
+    _loadedOfficialProfileKey = _profileKey(_activeOfficialProfile);
+    await _loadV5Usage();
+  }
+
+  /// 汇总官方 V5 体力与 Anlas；缺少 Token 或字段时显示不可用状态。
+  Future<void> _loadV5Usage() async {
+    if (!mounted || !_settingsLoaded || _isCustomNovelAiChannel) return;
+    final profile = _activeOfficialProfile;
+    final profileKey = _profileKey(profile);
+    if (_v5Loading && _v5LoadingProfileKey == profileKey) return;
+    final requestVersion = ++_v5RequestVersion;
+    _v5Loading = true;
+    _v5LoadingProfileKey = profileKey;
+    if (mounted) {
+      setState(() => _v5Error = null);
+    }
+    try {
+      final token = await sl<OfficialNovelAiTokenStore>().readForProfile(
+        profile?.id,
+        profile?.normalizedBaseUrl ?? ApiConstants.officialImageBaseUrl,
+      );
+      if (!mounted ||
+          requestVersion != _v5RequestVersion ||
+          _isCustomNovelAiChannel) {
+        return;
+      }
+      _loadedOfficialProfileKey = profileKey;
+      if (token == null || token.trim().isEmpty) {
+        if (mounted) {
+          setState(() {
+            _v5TokenConfigured = false;
+            _v5Usage = null;
+            _v5Error = null;
+            _anlas = null;
+          });
+        }
+        return;
+      }
+      if (mounted) setState(() => _v5TokenConfigured = true);
+      final usage = await sl<OfficialNovelAiApiService>().fetchV5Usage(token);
+      if (mounted &&
+          requestVersion == _v5RequestVersion &&
+          !_isCustomNovelAiChannel) {
+        setState(() {
+          _v5Usage = usage;
+          _anlas = usage?.totalAnlas;
+          _v5Error = null;
+        });
+      }
+    } catch (_) {
+      if (mounted && requestVersion == _v5RequestVersion) {
+        setState(() {
+          // Keep credential and server details out of the tools summary.
+          _v5Usage = null;
+          _anlas = null;
+          _v5Error = '查询失败';
+        });
+      }
+    } finally {
+      if (requestVersion == _v5RequestVersion) {
+        _v5Loading = false;
+        _v5LoadingProfileKey = null;
+        if (mounted) setState(() {});
+      }
+    }
+  }
+
+  void _onVmChanged() {
+    if (!mounted || !_settingsLoaded) return;
+    final nextProfileKey = _profileKey(_activeOfficialProfile);
+    if (nextProfileKey == _loadedOfficialProfileKey) return;
+    setState(() {
+      _loadedOfficialProfileKey = nextProfileKey;
+      _v5RequestVersion++;
+      _v5Loading = false;
+      _v5LoadingProfileKey = null;
+      _v5Usage = null;
+      _anlas = null;
+      _v5Error = null;
+      _v5TokenConfigured = false;
+    });
+    if (!_isCustomNovelAiChannel) _loadV5Usage();
+  }
+
+  @override
+  void dispose() {
+    _vm.removeListener(_onVmChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SettingsGroup(
+          title: 'API 配置',
+          children: [
+            _SettingsTile(
+              icon: CupertinoIcons.cube_box,
+              title: 'API 配置',
+              subtitle: 'NovelAI 官渠与 GPT / Nano Banana 模型配置',
+              onTap: () => Navigator.of(context)
+                  .push(
+                    studioPageRoute<void>(
+                      context: context,
+                      name: '/api-config',
+                      builder: (_) => const ApiConfigPage(),
+                    ),
+                  )
+                  .then((_) => _loadV5Usage()),
+            ),
+          ],
+        ),
+        if (!_isCustomNovelAiChannel && _v5TokenConfigured) ...[
+          const SizedBox(height: 18),
+          _buildV5UsageCard(),
+        ],
+      ],
     );
   }
 

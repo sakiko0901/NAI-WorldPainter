@@ -16,6 +16,9 @@ import 'package:nai_huishi/presentation/app_theme.dart';
 import 'package:nai_huishi/presentation/pages/generate_page.dart';
 import 'package:nai_huishi/presentation/pages/home_page.dart';
 import 'package:nai_huishi/presentation/pages/settings_page.dart';
+import 'package:nai_huishi/presentation/pages/vibe_encoding_library_page.dart';
+import 'package:nai_huishi/presentation/viewmodels/vibe_encoding_viewmodel.dart';
+import 'package:nai_huishi/domain/entities/vibe_encoding.dart';
 import 'package:nai_huishi/presentation/viewmodels/generation_viewmodel.dart';
 import 'package:nai_huishi/presentation/viewmodels/llm_chat_viewmodel.dart';
 import 'package:nai_huishi/presentation/viewmodels/settings_viewmodel.dart';
@@ -79,6 +82,40 @@ void main() {
     addTearDown(tester.view.resetPadding);
     addTearDown(tester.view.resetViewPadding);
   }
+
+  testWidgets(
+      'tools opens and closes Vibe while preserving the search field and list',
+      (tester) async {
+    viewport(tester);
+    final vm = _VibeFake();
+    sl.registerSingleton<VibeEncodingViewModel>(vm);
+    addTearDown(vm.dispose);
+    await tester.pumpWidget(host());
+    await tester.tap(nav('tools'));
+    await tester.pumpAndSettle();
+    final tools = tester.state<ScrollableState>(scrollFor(SettingsPage));
+    await tester.ensureVisible(find.text('Vibe 编码库'));
+    await tester.pumpAndSettle();
+    final before = tools.position.pixels;
+    final tile = tester.widget<Text>(find.text('Vibe 编码库'));
+    settings.notifyListeners();
+    await tester.pump();
+    expect(tester.widget<Text>(find.text('Vibe 编码库')), same(tile));
+    await tester.tap(find.text('Vibe 编码库'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    final search = find.byKey(const ValueKey('vibe-library-search'));
+    final field = tester.state(search);
+    await tester.pumpAndSettle();
+    expect(find.byType(VibeEncodingLibraryPage), findsOneWidget);
+    expect(tester.state(search), same(field));
+    expect(vm.loads, 1);
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    expect(find.byType(VibeEncodingLibraryPage), findsNothing);
+    expect(tools.position.pixels, closeTo(before, 0.1));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('idle bubble fades and tapping the current tab restores it',
       (tester) async {
@@ -370,6 +407,23 @@ void main() {
     }
     expect(tester.takeException(), isNull);
   });
+}
+
+class _VibeFake extends ChangeNotifier implements VibeEncodingViewModel {
+  int loads = 0;
+  @override
+  Future<void> load() async {
+    loads++;
+  }
+
+  @override
+  List<VibeEncoding> encodings = const [];
+  @override
+  bool isLoading = false;
+  @override
+  String? error;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _SettingsFake extends ChangeNotifier implements SettingsViewModel {

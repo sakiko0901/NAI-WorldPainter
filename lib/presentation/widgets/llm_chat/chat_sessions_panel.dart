@@ -55,7 +55,7 @@ class _SessionsPanelState extends State<_SessionsPanel> {
   @override
   void initState() {
     super.initState();
-    _observedSessions = List.of(widget.vm.sessions);
+    _observedSessions = widget.vm.sessions;
     _observedActiveId = widget.vm.activeSessionId;
     _observedError = widget.vm.errorMessage;
     _observedSending = widget.vm.isSending;
@@ -75,7 +75,8 @@ class _SessionsPanelState extends State<_SessionsPanel> {
 
   void _onVmChanged() {
     if (!mounted) return;
-    final changed = !listEquals(_observedSessions, widget.vm.sessions);
+    final sessions = widget.vm.sessions;
+    final changed = !listEquals(_observedSessions, sessions);
     if (!changed &&
         _observedActiveId == widget.vm.activeSessionId &&
         _observedError == widget.vm.errorMessage &&
@@ -86,7 +87,7 @@ class _SessionsPanelState extends State<_SessionsPanel> {
     _observedError = widget.vm.errorMessage;
     _observedSending = widget.vm.isSending;
     if (changed) {
-      _observedSessions = List.of(widget.vm.sessions);
+      _observedSessions = sessions;
       if (_query.isNotEmpty) {
         _scheduleSearch();
         return;

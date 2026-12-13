@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-/// Reveals [child] with a smooth left-to-right horizontal wipe, slide, and fade
+/// Reveals [child] with a left-to-right clip and slide
 /// driven by [animation] between [start] and [end].
 class LeftToRightReveal extends StatelessWidget {
   const LeftToRightReveal({
@@ -38,7 +38,9 @@ class LeftToRightReveal extends StatelessWidget {
     final col = index % math.max(1, crossAxisCount);
     final start = (row * 0.14 + col * 0.09).clamp(0.0, 0.50);
     final end = (start + 0.48).clamp(0.0, 1.0);
+    final key = child.key;
     return LeftToRightReveal(
+      key: key is ValueKey<String> ? _GridKey(key.value) : null,
       animation: animation,
       start: start,
       end: end,
@@ -58,46 +60,37 @@ class LeftToRightReveal extends StatelessWidget {
         final span = math.max(0.001, end - start);
         final rawT = ((animation.value - start) / span).clamp(0.0, 1.0);
         final t = Curves.easeOutCubic.transform(rawT);
-        if (t >= 0.999) return builtChild!;
-
-        final edge = (t * 1.24).clamp(0.0, 1.24);
-        final softStart = (edge - 0.24).clamp(0.0, 1.0);
-        final softEnd = edge.clamp(0.0, 1.0);
-        final revealed = ShaderMask(
-          blendMode: BlendMode.dstIn,
-          shaderCallback: (bounds) {
-            if (bounds.isEmpty || softEnd <= 0.001) {
-              return const LinearGradient(
-                colors: [Colors.transparent, Colors.transparent],
-              ).createShader(bounds);
-            }
-            if (softStart >= 0.999) {
-              return const LinearGradient(
-                colors: [Colors.white, Colors.white],
-              ).createShader(bounds);
-            }
-            return LinearGradient(
-              begin: Alignment.centerLeft,
-              end: Alignment.centerRight,
-              stops: [0.0, softStart, softEnd, 1.0],
-              colors: const [
-                Colors.white,
-                Colors.white,
-                Colors.transparent,
-                Colors.transparent,
-              ],
-            ).createShader(bounds);
-          },
-          child: builtChild,
-        );
-        return Opacity(
-          opacity: (t / 0.45).clamp(0.0, 1.0),
+        // Keep the same element tree through the final frame. Removing a
+        // ShaderMask wrapper used to remount every card and focused field.
+        final complete = t >= 0.999;
+        return ClipRect(
+          clipBehavior: complete ? Clip.none : Clip.hardEdge,
+          clipper: complete ? null : _RevealClipper(t),
           child: Transform.translate(
-            offset: Offset(-slideDistance * (1.0 - t), 0),
-            child: revealed,
+            offset: Offset(complete ? 0 : -slideDistance * (1 - t), 0),
+            child: builtChild,
           ),
         );
       },
     );
   }
+}
+
+// The sliver needs the same lookup value as the card, without duplicating
+// the card's own ValueKey for finders or descendants.
+class _GridKey extends ValueKey<String> {
+  const _GridKey(super.value);
+}
+
+class _RevealClipper extends CustomClipper<Rect> {
+  const _RevealClipper(this.progress);
+  final double progress;
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTWH(0, 0, size.width * progress, size.height);
+
+  @override
+  bool shouldReclip(_RevealClipper oldClipper) =>
+      oldClipper.progress != progress;
 }

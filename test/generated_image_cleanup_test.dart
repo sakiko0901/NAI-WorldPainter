@@ -9,8 +9,10 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:nai_huishi/core/constants/app_constants.dart';
 import 'package:nai_huishi/data/datasources/local/database_helper.dart';
 import 'package:nai_huishi/data/datasources/local/generated_image_cleanup.dart';
+import 'package:nai_huishi/data/datasources/local/inpaint_workspace_draft_store.dart';
 import 'package:nai_huishi/data/repositories/history_repository_impl.dart';
 import 'package:nai_huishi/domain/entities/generation_task.dart';
+import 'package:nai_huishi/domain/entities/inpaint_workspace.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -203,6 +205,101 @@ void main() {
 
     await cleanup.runIfDue();
     expect(await file.exists(), isFalse);
+  });
+
+  test(
+      'inpaint workspace draft protects source, layer, before and candidate images until cleared',
+      () async {
+    final sourceCopy = await writeImage('inpaint_source_101.png');
+    final layerFile = await writeImage('inpaint_layer_101_1.png');
+    final compareFile =
+        await writeImage('inpaint_compare_101_workspace-1_1.png');
+    final beforeFile = await writeImage('inpaint_101_workspace-1_before.png');
+    final baseFile = await writeImage('inpaint_101_workspace-1_base.png');
+    final maskFile = await writeImage('inpaint_101_workspace-1_mask.png');
+    final generatedFile = await writeImage('nai_101.png');
+    final compositeHistory = await writeImage('inpaint_composite_101_1.png');
+    final expiredOrphan = await writeImage('inpaint_layer_999_1.png');
+
+    final draftStore = InpaintWorkspaceDraftStore(preferences);
+    await draftStore.save(InpaintWorkspaceDraft(
+      sourcePath: sourceCopy.path,
+      resultLayers: [
+        InpaintResultLayer(
+          id: 'cand-1',
+          name: '重绘 1',
+          imagePath: layerFile.path,
+          width: 128,
+          height: 128,
+          worldRect:
+              const InpaintViewport(x: 0, y: 0, width: 128, height: 128),
+        ),
+      ],
+      candidates: [
+        InpaintReviewCandidate(
+          InpaintCandidate(
+            id: 'cand-1',
+            imagePath: generatedFile.path,
+            baseImagePath: baseFile.path,
+            workspaceImagePath: sourceCopy.path,
+            maskImagePath: maskFile.path,
+            worldRect:
+                const InpaintViewport(x: 0, y: 0, width: 128, height: 128),
+          ),
+          layerFile.path,
+          compareFile.path,
+          beforeFile.path,
+          128,
+          128,
+        ),
+      ],
+      selectedCandidateId: 'cand-1',
+    ));
+
+    await HistoryRepositoryImpl(db).saveTask(
+      _task('composite-1', compositeHistory, now).copyWith(
+        mode: GenerationMode.inpainting,
+        sourceImagePath: sourceCopy.path,
+      ),
+    );
+
+    await cleanup.runIfDue();
+
+    expect(await expiredOrphan.exists(), isFalse);
+    final protectedDraftFiles = [
+      sourceCopy,
+      layerFile,
+      compareFile,
+      beforeFile,
+      baseFile,
+      maskFile,
+      generatedFile,
+    ];
+    expect(
+      await Future.wait(protectedDraftFiles.map((file) => file.exists())),
+      everyElement(isTrue),
+    );
+    expect(await compositeHistory.exists(), isTrue);
+
+    await draftStore.clear();
+    now = now.add(const Duration(days: 1));
+    await cleanup.runIfDue();
+
+    // sourceCopy stays protected while still referenced as history sourceImagePath.
+    expect(await sourceCopy.exists(), isTrue);
+    expect(await compositeHistory.exists(), isTrue);
+    final nowUnreferenced = [
+      layerFile,
+      compareFile,
+      beforeFile,
+      baseFile,
+      maskFile,
+      generatedFile,
+    ];
+    expect(
+      await Future.wait(nowUnreferenced.map((file) => file.exists())),
+      everyElement(isFalse),
+    );
   });
 }
 

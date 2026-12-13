@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nai_huishi/core/constants/api_constants.dart';
 import 'package:nai_huishi/core/constants/app_constants.dart';
 import 'package:nai_huishi/core/di/injection.dart';
 import 'package:nai_huishi/data/datasources/local/official_novelai_token_store.dart';
@@ -16,6 +17,7 @@ import 'package:nai_huishi/data/datasources/remote/official_novelai_api_service.
 import 'package:nai_huishi/domain/entities/api_endpoint.dart';
 import 'package:nai_huishi/domain/entities/director_tool.dart';
 import 'package:nai_huishi/domain/entities/generation_task.dart';
+import 'package:nai_huishi/domain/entities/official_novelai_profile.dart';
 import 'package:nai_huishi/domain/usecases/manage_settings.dart';
 import 'package:nai_huishi/domain/usecases/save_image.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
@@ -31,7 +33,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory folder;
   late _Settings settings;
-  late _Api api;
+  late _OfficialApi api;
+  late _TokenStore tokens;
   late DirectorToolsViewModel vm;
   final input = File('assets/style_presets/style_001.jpg').absolute.path;
   const provider = MethodChannel('plugins.flutter.io/path_provider');
@@ -61,11 +64,18 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(provider, (_) async => folder.path);
     settings = _Settings();
-    api = _Api(await File(input).readAsBytes());
-    vm = DirectorToolsViewModel(api, OfficialNovelAiApiService(),
-        OfficialNovelAiTokenStore(), settings, _Save());
+    api = _OfficialApi(await File(input).readAsBytes());
+    tokens = _TokenStore();
+    vm = DirectorToolsViewModel(
+      NovelAiApiService(Dio()),
+      api,
+      tokens,
+      settings,
+      _Save(),
+    );
     sl.registerFactory<DirectorToolsViewModel>(() => vm);
   });
+
   tearDown(() async {
     await sl.reset();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -83,37 +93,39 @@ void main() {
     }
   });
 
-  test('channel changes use the generation model without changing that draft',
+  test('uses active official profile URL, token, and custom channel name',
       () async {
     addTearDown(vm.dispose);
     await vm.load();
+    expect(vm.selectedChannel, DirectorChannel.official);
+    expect(vm.channelName, '常用官渠');
     expect(vm.selectedModel, settings.model);
-    await vm.selectChannel(DirectorChannel.ikun);
-    expect(vm.selectedModel, settings.model);
+
     vm.selectInput(input);
-    // The generation model may have changed after opening the tool.
-    settings.model = 'nai-diffusion-5-full';
     expect(await vm.process(), isTrue);
-    expect(api.requests.single, ('ikun', input, 'nai-diffusion-5-full'));
+    expect(
+      api.requests.single,
+      (
+        'https://relay.example/director',
+        'relay-director-token',
+        input,
+        DirectorToolType.declutter,
+      ),
+    );
     expect(vm.inputPath, input);
     expect(vm.outputPath, isNotNull);
     expect(File(vm.outputPath!).existsSync(), isTrue);
     expect(settings.modelWrites, 0);
-    await vm.selectChannel(DirectorChannel.gateway7877);
-    expect(await vm.process(), isTrue);
-    expect(api.requests.last, ('7877', input, 'nai-diffusion-5-full'));
   });
 
-  test(
-      'does not substitute the first channel model when generation model is absent',
-      () async {
+  test('reports configuration error when official endpoint is absent', () async {
     addTearDown(vm.dispose);
-    settings.model = null;
+    settings.hasEndpoint = false;
     await vm.load();
     vm.selectInput(input);
     expect(await vm.process(), isFalse);
     expect(api.requests, isEmpty);
-    expect(vm.errorMessage, contains('生成页'));
+    expect(vm.errorMessage, contains('NovelAI'));
   });
 
   test('processing blocks duplicate work and input changes', () async {
@@ -126,10 +138,9 @@ void main() {
     expect(vm.isProcessing, isTrue);
     vm.selectInput('another-image.png');
     vm.selectTool(DirectorToolType.emotion);
-    await vm.selectChannel(DirectorChannel.ikun);
     expect(vm.inputPath, input);
     expect(vm.selectedTool, DirectorToolType.declutter);
-    expect(vm.selectedChannel, DirectorChannel.gateway7877);
+    expect(vm.selectedChannel, DirectorChannel.official);
     expect(await vm.process(), isFalse);
     api.completion!.complete(api.bytes);
     expect(await first, isTrue);
@@ -137,7 +148,8 @@ void main() {
   });
 
   for (final brightness in Brightness.values) {
-    testWidgets('empty director workspace fits a narrow screen in $brightness',
+    testWidgets(
+        'empty director workspace fits a narrow screen in $brightness without 7877/ikun',
         (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(320, 680);
@@ -147,8 +159,10 @@ void main() {
           .pumpWidget(_host(const DirectorToolsPage(), brightness: brightness));
       await tester.pumpAndSettle();
       expect(find.text('开始导演你的梦'), findsOneWidget);
+      expect(find.text('当前渠道：常用官渠'), findsOneWidget);
+      expect(find.text('7877'), findsNothing);
+      expect(find.text('ikun'), findsNothing);
       expect(find.byType(DropdownButtonFormField<String>), findsNothing);
-      expect(find.textContaining('不需要选择模型'), findsNothing);
       expect(tester.takeException(), isNull);
       await _capture(tester, 'director-empty-${brightness.name}');
       await tester.pumpWidget(const SizedBox.shrink());
@@ -276,25 +290,36 @@ Widget _host(Widget child,
 class _Settings implements ManageSettingsUseCase {
   String? model = 'nai-diffusion-4-5-full';
   int modelWrites = 0;
+  bool hasEndpoint = true;
+
   @override
-  Future<List<ApiEndpoint>> getEndpoints(ImageProviderType provider) async => [
-        for (final id in [
-          AppConstants.novelAiChatCompletionsEndpointId,
-          AppConstants.novelAiImageGenerationsEndpointId,
-          AppConstants.novelAiOfficialEndpointId
-        ])
-          ApiEndpoint(
-              id: id,
-              name: id,
-              baseUrl: 'https://example.com',
-              apiKey: 'test',
-              models: const ['nai-diffusion-3', 'nai-diffusion-4-5-full']),
-      ];
+  Future<List<ApiEndpoint>> getEndpoints(ImageProviderType provider) async =>
+      hasEndpoint
+          ? [
+              const ApiEndpoint(
+                id: AppConstants.novelAiOfficialEndpointId,
+                name: '常用官渠',
+                baseUrl: 'https://relay.example/director',
+                apiKey: '',
+                models: ['nai-diffusion-4-5-full'],
+                protocol: AppConstants.novelAiOfficialProtocol,
+              ).withOfficialProfiles(const [
+                OfficialNovelAiProfile(
+                  id: 'custom-profile',
+                  name: '常用官渠',
+                  baseUrl: 'https://relay.example/director',
+                ),
+              ], activeProfileId: 'custom-profile'),
+            ]
+          : const [];
+
   @override
   Future<String?> getActiveEndpointId(ImageProviderType provider) async =>
-      AppConstants.novelAiChatCompletionsEndpointId;
+      AppConstants.novelAiOfficialEndpointId;
+
   @override
   Future<String?> getActiveModel(ImageProviderType provider) async => model;
+
   @override
   Future<void> setActiveModel(ImageProviderType provider, String? value) async {
     modelWrites++;
@@ -305,35 +330,40 @@ class _Settings implements ManageSettingsUseCase {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _Api extends NovelAiApiService {
-  final Uint8List bytes;
-  final requests = <(String, String, String)>[];
-  Completer<Uint8List>? completion;
-  _Api(this.bytes) : super(Dio());
+class _TokenStore extends OfficialNovelAiTokenStore {
   @override
-  Future<Uint8List> processDirectorImage(
-      {required String imagePath,
-      required String operation,
-      required String model,
-      required String apiKey,
-      required String baseUrl,
-      String? prompt,
-      int? defry}) async {
-    requests.add(('7877', imagePath, model));
-    if (completion != null) return completion!.future;
-    return bytes;
+  Future<String?> readForProfile(String? profileId, String baseUrl) async {
+    if (profileId == 'custom-profile' &&
+        baseUrl == 'https://relay.example/director') {
+      return 'relay-director-token';
+    }
+    return null;
+  }
+}
+
+class _OfficialApi extends OfficialNovelAiApiService {
+  final Uint8List bytes;
+  final requests = <(String, String, String, DirectorToolType)>[];
+  String _activeUrl = ApiConstants.officialImageBaseUrl;
+  Completer<Uint8List>? completion;
+
+  _OfficialApi(this.bytes);
+
+  @override
+  OfficialNovelAiApiService forBaseUrl(String baseUrl) {
+    _activeUrl = baseUrl;
+    return this;
   }
 
   @override
-  Future<Uint8List> processDirectorImageIkun(
-      {required String imagePath,
-      required String operation,
-      required String model,
-      required String apiKey,
-      required String baseUrl,
-      String? prompt,
-      int? defry}) async {
-    requests.add(('ikun', imagePath, model));
+  Future<Uint8List> augmentImage({
+    required String imagePath,
+    required DirectorToolType tool,
+    required String token,
+    String? prompt,
+    int? defry,
+  }) async {
+    requests.add((_activeUrl, token, imagePath, tool));
     if (completion != null) return completion!.future;
     return bytes;
   }

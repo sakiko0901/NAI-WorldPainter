@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart' show rootBundle;
 
 class NsfwBookEntry {
@@ -29,76 +31,103 @@ class NsfwBookEntry {
   }
 }
 
+// Build the index together with the JSON objects in the worker isolate.
+// The old matcher tested every keyword against every outgoing message.
+class _BookIndex {
+  static final _english = RegExp(r'^[a-z][a-z0-9_]+$');
+  static final _token = RegExp(r'[a-z0-9_]+');
+  final _words = <String, List<int>>{};
+  final _substrings = <int, Map<String, List<int>>>{};
+  final _entries = <int, List<NsfwBookEntry>>{};
+  int count = 0;
+
+  _BookIndex(String json) {
+    final data = jsonDecode(json) as Map<String, dynamic>;
+    for (final raw in data['entries'] as List<dynamic>) {
+      final entry = NsfwBookEntry.fromJson(raw as Map<String, dynamic>);
+      (_entries[entry.id] ??= []).add(entry);
+      count++;
+      for (final keyword in entry.keywords) {
+        final key = keyword.toLowerCase();
+        final bucket = _english.hasMatch(key)
+            ? _words
+            : (_substrings[key.isEmpty ? -1 : key.codeUnitAt(0)] ??= {});
+        (bucket[key] ??= []).add(entry.id);
+      }
+    }
+  }
+
+  Iterable<NsfwBookEntry> matching(String input) {
+    final hits = <int>{};
+    for (final token in _token.allMatches(input)) {
+      final ids = _words[token[0]];
+      if (ids != null) hits.addAll(ids);
+    }
+    // Non-word keywords retain substring semantics, including single letters.
+    for (final unit in {-1, ...input.codeUnits}) {
+      final bucket = _substrings[unit];
+      if (bucket == null) continue;
+      for (final pair in bucket.entries) {
+        if (input.contains(pair.key)) hits.addAll(pair.value);
+      }
+    }
+    return (hits.toList()..sort()).expand((id) => _entries[id]!);
+  }
+}
+
+_BookIndex _decodeBook(Uint8List bytes) => _BookIndex(utf8.decode(bytes));
+
+Future<_BookIndex> _readBook(String path) async =>
+    _decodeBook(await File(path).readAsBytes());
+
 class NsfwBook {
   /// 默认打包进 APK 的知识库 asset 路径。
   static const String defaultAssetPath = 'lib/assets/nsfw_knowledge.json';
 
-  final List<NsfwBookEntry> _entries = [];
-  bool _loaded = false;
+  _BookIndex? _index;
+  int _revision = 0;
   String? _lastPath;
 
-  bool get isLoaded => _loaded;
-  int get entryCount => _entries.length;
+  bool get isLoaded => _index != null;
+  int get entryCount => _index?.count ?? 0;
   String? get lastPath => _lastPath;
 
   /// 从 APK 内打包的 asset 加载默认知识库。
-  Future<bool> loadFromAsset({String assetPath = defaultAssetPath}) async {
-    try {
-      final jsonStr = await rootBundle.loadString(assetPath);
-      _entries.clear();
-      final data = jsonDecode(jsonStr) as Map<String, dynamic>;
-      final entriesJson = data['entries'] as List<dynamic>;
-      for (final e in entriesJson) {
-        _entries.add(NsfwBookEntry.fromJson(e as Map<String, dynamic>));
-      }
-      _loaded = true;
-      _lastPath = 'asset:$assetPath';
-      return true;
-    } catch (_) {
-      _loaded = false;
-      return false;
-    }
-  }
+  Future<bool> loadFromAsset({String assetPath = defaultAssetPath}) =>
+      _load('asset:$assetPath', () async {
+        final data = await rootBundle.load(assetPath);
+        return compute(_decodeBook, Uint8List.sublistView(data));
+      });
 
   /// 从外部文件路径加载知识库 JSON（覆盖 asset 默认知识库）。
-  Future<bool> load(String filePath) async {
+  Future<bool> load(String filePath) =>
+      _load(filePath, () => compute(_readBook, filePath));
+
+  Future<bool> _load(String path, Future<_BookIndex> Function() read) async {
+    final revision = ++_revision;
     try {
-      final file = File(filePath);
-      if (!await file.exists()) {
-        _loaded = false;
-        return false;
-      }
-      final jsonStr = await file.readAsString();
-      _entries.clear();
-      final data = jsonDecode(jsonStr) as Map<String, dynamic>;
-      final entriesJson = data['entries'] as List<dynamic>;
-      for (final e in entriesJson) {
-        _entries.add(NsfwBookEntry.fromJson(e as Map<String, dynamic>));
-      }
-      _loaded = true;
-      _lastPath = filePath;
+      final index = await read();
+      if (revision != _revision) return false;
+      _index = index;
+      _lastPath = path;
       return true;
     } catch (_) {
-      _loaded = false;
+      if (revision == _revision) unload();
       return false;
     }
   }
 
   /// 从 JSON 字符串加载（测试/动态构建用）。
   void loadFromString(String jsonStr) {
-    final data = jsonDecode(jsonStr) as Map<String, dynamic>;
-    final entriesJson = data['entries'] as List<dynamic>;
-    _entries.clear();
-    for (final e in entriesJson) {
-      _entries.add(NsfwBookEntry.fromJson(e as Map<String, dynamic>));
-    }
-    _loaded = true;
+    _index = _BookIndex(jsonStr);
+    _revision++;
+    _lastPath = null;
   }
 
   /// 清除当前加载的知识库。
   void unload() {
-    _entries.clear();
-    _loaded = false;
+    _revision++;
+    _index = null;
     _lastPath = null;
   }
 
@@ -113,36 +142,9 @@ class NsfwBook {
     int maxResults = 5,
     int maxTotalLength = 2000,
   }) {
-    if (!_loaded || userInput.trim().isEmpty) return [];
-
-    final input = userInput.toLowerCase();
-    final hitSet = <int>{};
-
-    for (final entry in _entries) {
-      for (final kw in entry.keywords) {
-        final kwLower = kw.toLowerCase();
-        // 英文关键词：按词边界匹配
-        if (RegExp(r'^[a-z][a-z0-9_]+$').hasMatch(kwLower)) {
-          final re = RegExp('\\b${RegExp.escape(kwLower)}\\b');
-          if (re.hasMatch(input)) {
-            hitSet.add(entry.id);
-            break;
-          }
-        } else {
-          // 中文/其他：子串包含即可
-          if (input.contains(kwLower)) {
-            hitSet.add(entry.id);
-            break;
-          }
-        }
-      }
-    }
-
-    if (hitSet.isEmpty) return [];
-
-    // 按 id 排序（即原有顺序），截断
-    final matched = _entries.where((e) => hitSet.contains(e.id)).toList()
-      ..sort((a, b) => a.id.compareTo(b.id));
+    final index = _index;
+    if (index == null || userInput.trim().isEmpty) return [];
+    final matched = index.matching(userInput.toLowerCase());
 
     // 限制条数和总字符
     final result = <NsfwBookEntry>[];

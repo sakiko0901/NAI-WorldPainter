@@ -9,7 +9,7 @@ import 'package:nai_huishi/presentation/app.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
 import 'package:nai_huishi/presentation/pages/home_page.dart';
 import 'package:nai_huishi/presentation/pages/settings_page.dart';
-import 'package:nai_huishi/presentation/pages/theme_appearance_page.dart';
+import 'package:nai_huishi/presentation/pages/studio_settings_page.dart';
 import 'package:nai_huishi/presentation/viewmodels/generation_viewmodel.dart';
 import 'package:nai_huishi/presentation/viewmodels/settings_viewmodel.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -49,21 +49,18 @@ void main() {
     expect(_activeFilters(), findsWidgets);
 
     await _openAppearance(tester);
-    await tester.tap(find.byKey(const ValueKey('frosted-glass-switch')));
-    await tester.pumpAndSettle();
+    await _scrollAndTap(tester, find.byKey(const ValueKey('frosted-glass-switch')));
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool('frosted_glass_enabled'), isFalse);
     expect(_glass(tester).blurEnabled, isFalse);
     expect(_activeFilters(), findsNothing);
 
-    await tester.tap(find.text('亮色'));
-    await tester.pumpAndSettle();
+    await _scrollAndTap(tester, find.text('亮色'));
     expect(prefs.getString('appearance_mode'), 'light');
     expect(_glass(tester).blurEnabled, isFalse);
     expect(_activeFilters(), findsNothing);
 
-    await tester.tap(find.text('咖啡纸'));
-    await tester.pumpAndSettle();
+    await _scrollAndTap(tester, find.text('咖啡纸'));
     expect(prefs.getString('appearance_mode'), 'coffeePaper');
     expect(_glass(tester).appearanceMode, AppearanceMode.coffeePaper);
     expect(_glass(tester).blurEnabled, isFalse);
@@ -84,28 +81,24 @@ void main() {
     expect(_glass(tester).blurEnabled, isFalse);
     expect(_activeFilters(), findsNothing);
     await _openAppearance(tester);
-    expect(
-      find.descendant(
-        of: find.widgetWithText(InkWell, '咖啡纸'),
-        matching: find.byIcon(CupertinoIcons.checkmark_circle_fill),
-      ),
-      findsOneWidget,
+    final coffeeCheck = find.descendant(
+      of: find.widgetWithText(InkWell, '咖啡纸'),
+      matching: find.byIcon(CupertinoIcons.checkmark_circle_fill),
     );
+    await _scrollUntilStudioVisible(tester, coffeeCheck);
+    expect(coffeeCheck, findsOneWidget);
+    final glassSwitch = find.byKey(const ValueKey('frosted-glass-switch'));
+    await _scrollUntilStudioVisible(tester, glassSwitch);
     expect(
-      tester
-          .widget<SwitchListTile>(
-            find.byKey(const ValueKey('frosted-glass-switch')),
-          )
-          .value,
+      tester.widget<SwitchListTile>(glassSwitch).value,
       isFalse,
     );
-    await tester.tap(find.byKey(const ValueKey('frosted-glass-switch')));
+    await tester.tap(glassSwitch);
     await tester.pumpAndSettle();
     expect(prefs.getBool('frosted_glass_enabled'), isTrue);
     expect(_glass(tester).blurEnabled, isTrue);
     expect(_activeFilters(), findsWidgets);
-    await tester.tap(find.text('暗色'));
-    await tester.pumpAndSettle();
+    await _scrollAndTap(tester, find.text('暗色'));
     expect(prefs.getString('appearance_mode'), 'dark');
     expect(_glass(tester).appearanceMode, AppearanceMode.dark);
     expect(_glass(tester).blurEnabled, isTrue);
@@ -140,7 +133,7 @@ Finder _activeFilters() => find.byWidgetPredicate(
 Future<void> _openAppearance(WidgetTester tester) async {
   await tester.tap(find.text('工具').last);
   await tester.pumpAndSettle();
-  final entry = find.text('亮色、暗色、咖啡纸与毛玻璃效果');
+  final entry = find.text('行间译文、中译英、行间距与主题外观');
   await tester.scrollUntilVisible(
     entry,
     300,
@@ -152,7 +145,28 @@ Future<void> _openAppearance(WidgetTester tester) async {
   await tester.pumpAndSettle();
   await tester.tap(entry);
   await tester.pumpAndSettle();
-  expect(find.byType(ThemeAppearancePage), findsOneWidget);
+  expect(find.byType(StudioSettingsPage), findsOneWidget);
+}
+
+Future<void> _scrollUntilStudioVisible(
+  WidgetTester tester,
+  Finder finder,
+) async {
+  await tester.scrollUntilVisible(
+    finder,
+    250,
+    scrollable: find.descendant(
+      of: find.byType(StudioSettingsPage),
+      matching: find.byType(Scrollable),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _scrollAndTap(WidgetTester tester, Finder finder) async {
+  await _scrollUntilStudioVisible(tester, finder);
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
 }
 
 class _SettingsFake extends ChangeNotifier implements SettingsViewModel {

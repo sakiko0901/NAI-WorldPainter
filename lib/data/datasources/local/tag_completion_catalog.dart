@@ -1,3 +1,4 @@
+import 'package:nai_huishi/core/utils/prompt_translation_segments.dart';
 import 'package:nai_huishi/domain/entities/tag_search_match.dart';
 import 'package:nai_huishi/domain/services/local_tag_matching.dart';
 import 'dart:convert';
@@ -177,6 +178,117 @@ class TagCompletionCatalog {
     }
     return compute(rankLocalTagCandidates,
         <String, Object>{'query': q, 'rows': rows, 'limit': limit});
+  }
+
+  /// Batch exact + alias lookup for prompt inline translation.
+  Future<Map<String, String>> lookupExactTranslations(
+      Iterable<String> rawKeys) async {
+    final keys = <String>[];
+    final seen = <String>{};
+    for (final raw in rawKeys) {
+      final normalized = normalizeCompletionTag(raw);
+      if (normalized.isNotEmpty && seen.add(normalized)) {
+        keys.add(normalized);
+      }
+    }
+    if (keys.isEmpty) return const {};
+
+    final db = await open();
+    final result = <String, String>{};
+    const chunkSize = 400;
+
+    for (var i = 0; i < keys.length; i += chunkSize) {
+      final chunk = keys.sublist(i, (i + chunkSize).clamp(0, keys.length));
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final rows = await db.rawQuery('''
+        SELECT name, translation FROM tags
+        WHERE name IN ($placeholders) AND translation <> ''
+      ''', chunk);
+      for (final row in rows) {
+        final name = row['name'] as String?;
+        final translation = row['translation'] as String?;
+        if (name == null || translation == null) continue;
+        final compact = compactTagTranslation(translation);
+        if (compact.isNotEmpty) result[name] = compact;
+      }
+    }
+
+    final missing = keys.where((k) => !result.containsKey(k)).toList();
+    for (var i = 0; i < missing.length; i += chunkSize) {
+      final chunk =
+          missing.sublist(i, (i + chunkSize).clamp(0, missing.length));
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final rows = await db.rawQuery('''
+        SELECT s.term, t.translation
+        FROM terms s JOIN tags t ON t.id = s.tag_id
+        WHERE s.term IN ($placeholders) AND t.translation <> ''
+        ORDER BY s.kind ASC, t.post_count DESC
+      ''', chunk);
+      for (final row in rows) {
+        final term = row['term'] as String?;
+        final translation = row['translation'] as String?;
+        if (term == null || translation == null) continue;
+        final compact = compactTagTranslation(translation);
+        if (compact.isNotEmpty) {
+          result.putIfAbsent(term, () => compact);
+        }
+      }
+    }
+
+    return result;
+  }
+
+  /// Exact Chinese -> English canonical tag lookup using the `zh_grams` index.
+  /// Only accepts full token matches (never substring hits).
+  Future<Map<String, String>> lookupExactChineseToEnglish(
+    Iterable<String> chineseQueries, {
+    bool artistOnly = false,
+  }) async {
+    final cjk = RegExp(r'[\u3400-\u9fff]');
+    final splitParts = RegExp(r'\s*[,，;；/、]\s*');
+    final whitespace = RegExp(r'\s+');
+
+    final queries = <String>[];
+    final seen = <String>{};
+    for (final raw in chineseQueries) {
+      final q = raw.replaceAll(whitespace, ' ').trim();
+      if (q.isEmpty || !cjk.hasMatch(q)) continue;
+      if (seen.add(q)) queries.add(q);
+    }
+    if (queries.isEmpty) return const {};
+
+    final db = await open();
+    final categoryFilter =
+        artistOnly ? 'AND t.category IN (1,8)' : 'AND t.category NOT IN (1,8)';
+    final result = <String, String>{};
+
+    for (var i = 0; i < queries.length; i++) {
+      final q = queries[i];
+      final gram = q.length > 1 ? q.substring(0, 2) : q;
+      final rows = await db.rawQuery('''
+        SELECT t.name, t.translation
+        FROM zh_grams g JOIN tags t ON t.id = g.tag_id
+        WHERE g.gram = ? $categoryFilter AND instr(t.translation, ?) > 0
+        ORDER BY CASE WHEN t.translation = ? THEN 0 ELSE 1 END,
+          t.post_count DESC, t.name
+        LIMIT 120
+      ''', [gram, q, q]);
+
+      for (final row in rows) {
+        final name = row['name'] as String?;
+        final translation = (row['translation'] as String?)?.trim() ?? '';
+        if (name == null || name.isEmpty || translation.isEmpty) continue;
+        final exact = translation == q ||
+            translation
+                .split(splitParts)
+                .any((part) => part.trim() == q);
+        if (!exact) continue;
+        result[q] = name.replaceAll('_', ' ');
+        break;
+      }
+    }
+
+    return result;
   }
 
   Future<void> close() async {

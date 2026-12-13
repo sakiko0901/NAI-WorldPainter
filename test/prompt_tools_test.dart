@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_huishi/presentation/widgets/emphasis_controller.dart';
 import 'package:nai_huishi/presentation/widgets/prompt_editor_field.dart';
-import 'package:nai_huishi/presentation/widgets/prompt_footer.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -30,11 +29,10 @@ void main() {
         isNull);
   });
   testWidgets(
-      'footer stays separate from scrolling editor and hides in expanded editor',
+      'prompt editor omits removed footer buttons and opens clean expanded editor',
       (tester) async {
     final controller = TextEditingController(text: 'blue sky');
     addTearDown(controller.dispose);
-    bool? requestedTransparency;
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(
             body: Padding(
@@ -45,21 +43,21 @@ void main() {
                   onChanged: (_) {},
                   textColor: Colors.black,
                   editorTitle: '正向提示词',
-                  showFooter: true,
-                  onTransparentBackgroundChanged: (value) =>
-                      requestedTransparency = value,
                   onExpandedSubmit: (_) async {},
                 )))));
     await tester.pump(const Duration(milliseconds: 200));
-    await tester.tap(find.text('透明背景'));
-    await tester.pump();
-    expect(requestedTransparency, true);
+    expect(find.text('透明背景'), findsNothing);
+    expect(find.text('行间译文'), findsNothing);
+    expect(find.text('中译英'), findsNothing);
+    expect(find.text('强调高亮'), findsNothing);
     expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(controller.text, 'blue sky');
     await tester.tap(find.byTooltip('放大编辑'));
     await tester.pumpAndSettle();
     final sheet = find.byType(BottomSheet);
-    expect(find.descendant(of: sheet, matching: find.byType(PromptFooter)),
+    expect(find.descendant(of: sheet, matching: find.text('行间译文')),
+        findsNothing);
+    expect(find.descendant(of: sheet, matching: find.text('中译英')),
         findsNothing);
     expect(find.descendant(of: sheet, matching: find.byType(TextField)),
         findsOneWidget);

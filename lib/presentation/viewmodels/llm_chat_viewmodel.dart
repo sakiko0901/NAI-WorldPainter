@@ -1,10 +1,12 @@
 import 'package:nai_huishi/domain/agents/tools/read_current_prompts_tool.dart';
 import 'package:nai_huishi/domain/agents/tools/generation_image_tools.dart';
 import 'package:nai_huishi/core/services/image_analysis_cache.dart';
+import 'package:nai_huishi/core/utils/image_utils.dart';
 import 'package:nai_huishi/domain/agents/agent_run_control.dart';
 import 'package:nai_huishi/domain/entities/prompt_draft_snapshot.dart';
 import 'package:nai_huishi/domain/services/chat_token_budget.dart';
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -154,9 +156,23 @@ class LlmChatViewModel extends ChangeNotifier {
   NsfwBook get nsfwBook => _nsfwBook;
 
   // 会话
-  List<LlmSession> _sessions = [];
+  // Collections are replaced, never mutated after publication. Keep one
+  // read-only view per snapshot instead of copying history for each listener.
+  List<LlmSession> _sessionSnapshot = const [];
+  List<LlmSession> get _sessions => _sessionSnapshot;
+  set _sessions(List<LlmSession> value) {
+    _sessionSnapshot = List.unmodifiable(value);
+    _sessionsById = {for (final session in value) session.id: session};
+  }
+
+  Map<String, LlmSession> _sessionsById = const {};
   String? _activeSessionId;
-  List<LlmMessage> _messages = [];
+  List<LlmMessage> _messageSnapshot = const [];
+  List<LlmMessage> get _messages => _messageSnapshot;
+  set _messages(List<LlmMessage> value) {
+    _messageSnapshot = UnmodifiableListView(value);
+  }
+
   ToolRegistry? _scopedRegistry;
   String? _scopedSystemPrompt;
   String? _returnSessionId;
@@ -165,23 +181,20 @@ class LlmChatViewModel extends ChangeNotifier {
   bool _isSending = false;
   bool _isLoading = false;
   String? _errorMessage;
+  Future<void>? _initialization;
   bool _initialized = false;
+  Future<void>? _bookReady;
 
   // ── 副作用工具确认回调（UI 设置）──
   /// 当 AgentLoop 需要执行副作用工具时调用此回调，UI 弹窗让用户确认。
   /// 返回 true 表示用户同意，false 表示拒绝。
   Future<bool> Function(AgentToolConfirmRequest request)? onRequireConfirmation;
 
-  List<LlmSession> get sessions => List.unmodifiable(_sessions);
+  List<LlmSession> get sessions => _sessions;
   String? get activeSessionId => _activeSessionId;
-  LlmSession? get activeSession {
-    for (final s in _sessions) {
-      if (s.id == _activeSessionId) return s;
-    }
-    return null;
-  }
+  LlmSession? get activeSession => _sessionsById[_activeSessionId];
 
-  List<LlmMessage> get messages => List.unmodifiable(_messages);
+  List<LlmMessage> get messages => _messages;
   bool _branching = false;
   bool _restoringPrompt = false;
   bool get isSending => _isSending || _branching || _restoringPrompt;
@@ -315,19 +328,29 @@ class LlmChatViewModel extends ChangeNotifier {
   /// 初次进入面板时调用；幂等
   Future<void> ensureInitialized() async {
     if (_initialized) return;
-    _initialized = true;
+    await (_initialization ??= _initialize());
+  }
+
+  Future<void> _initialize() async {
+    try {
+      await _loadConversation();
+      _initialized = true;
+    } finally {
+      _initialization = null;
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _loadConversation() async {
     await _imageAnalysisCache.initialize();
     _isLoading = true;
     notifyListeners();
 
     await _loadLlmConfigs();
 
-    // 加载知识库：先用打包进 APK 的默认 asset，再让用户外部路径覆盖
-    await _nsfwBook.loadFromAsset();
-    final bookPath = await _manageSettings.getNsfwBookPath();
-    if (bookPath != null && bookPath.isNotEmpty) {
-      await _nsfwBook.load(bookPath);
-    }
+    // History and the composer can be shown while the index is built.
+    unawaited(reloadNsfwBook());
 
     _sessions = await _manageChat.listSessions();
     final lastActive = await _manageSettings.getLlmActiveSessionId();
@@ -352,9 +375,6 @@ class LlmChatViewModel extends ChangeNotifier {
     if (_activeSessionId != null) {
       _messages = await _manageChat.listMessages(_activeSessionId!);
     }
-
-    _isLoading = false;
-    notifyListeners();
   }
 
   Future<void> _loadLlmConfigs() async {
@@ -483,11 +503,19 @@ class LlmChatViewModel extends ChangeNotifier {
   }
 
   /// 从设置读取路径并重新加载知识库。
-  Future<void> reloadNsfwBook() async {
-    await _nsfwBook.loadFromAsset();
-    final path = await _manageSettings.getNsfwBookPath();
-    if (path != null && path.isNotEmpty) {
-      await _nsfwBook.load(path);
+  Future<void> reloadNsfwBook() => _bookReady = _loadBook();
+
+  Future<void> _loadBook() async {
+    try {
+      final path = await _manageSettings.getNsfwBookPath();
+      if (path != null && path.isNotEmpty) {
+        await _nsfwBook.load(path);
+      } else {
+        await _nsfwBook.loadFromAsset();
+      }
+    } catch (_) {
+      // The optional reference book must not prevent opening a conversation.
+      _nsfwBook.unload();
     }
   }
 
@@ -839,8 +867,9 @@ class LlmChatViewModel extends ChangeNotifier {
     void flushStream() {
       streamTimer?.cancel();
       streamTimer = null;
-      if (streamText.isNotEmpty)
+      if (streamText.isNotEmpty && streamText != placeholder.content) {
         updatePlaceholder(placeholder.copyWith(content: streamText));
+      }
     }
 
     try {
@@ -983,6 +1012,8 @@ class LlmChatViewModel extends ChangeNotifier {
       }
 
       // 知识库匹配
+      final bookReady = _bookReady;
+      if (bookReady != null) await control.wait(bookReady);
       final knowledgeEntries = _nsfwBook.match(trimmed);
       if (knowledgeEntries.isNotEmpty) {
         final knowledgeText = knowledgeEntries
@@ -1408,11 +1439,7 @@ class LlmChatViewModel extends ChangeNotifier {
   Future<List<String>?> _restoreMessageImages(LlmMessage message) async {
     if (message.allImageBase64s.isNotEmpty) return message.allImageBase64s;
     try {
-      final images = <String>[];
-      for (final path in message.allImagePaths) {
-        images.add(base64Encode(await File(path).readAsBytes()));
-      }
-      return images;
+      return await ImageUtils.readBase64Images(message.allImagePaths);
     } catch (_) {
       _errorMessage = '原图片读取失败，请重新附加图片；原消息仍保留。';
       notifyListeners();
@@ -1587,16 +1614,23 @@ class LlmChatViewModel extends ChangeNotifier {
 
   /// 自动跑 WD-Tagger 解析图片，返回 system 上下文文本（失败时返回空字符串，不阻断主流程）。
   /// [imageBase64] 是用户发送的图片 base64 字符串（不含 data: 前缀）。
-  Future<String> _autoAnalyzeImageTags(String imageBase64) =>
-      _imageAnalysisCache.resolve(
-        ImageAnalysisCache.key(imageBase64, const [
-          'wd-tagger-v1',
-          'SmilingWolf/wd-swinv2-tagger-v3',
-          0.35,
-          0.85,
-        ]),
-        () => _analyzeImageTagsUncached(imageBase64),
-      );
+  Future<String> _autoAnalyzeImageTags(String imageBase64) async {
+    final key = imageBase64.length < 64 * 1024
+        ? _tagCacheKey(imageBase64)
+        : await compute(_tagCacheKey, imageBase64);
+    return _imageAnalysisCache.resolve(
+      key,
+      () => _analyzeImageTagsUncached(imageBase64),
+    );
+  }
+
+  static String _tagCacheKey(String imageBase64) =>
+      ImageAnalysisCache.key(imageBase64, const [
+        'wd-tagger-v1',
+        'SmilingWolf/wd-swinv2-tagger-v3',
+        0.35,
+        0.85,
+      ]);
 
   Future<String> _analyzeImageTagsUncached(String imageBase64) async {
     File? tempFile;
@@ -1604,7 +1638,8 @@ class LlmChatViewModel extends ChangeNotifier {
       final tempDir = await getTemporaryDirectory();
       tempFile = File(
           '${tempDir.path}/agent_img_${DateTime.now().millisecondsSinceEpoch}.png');
-      await tempFile.writeAsBytes(base64Decode(imageBase64));
+      await tempFile
+          .writeAsBytes(await ImageUtils.decodeBase64Image(imageBase64));
 
       final wdResult = await _analyzeImageTags.analyze(
         imagePath: tempFile.path,

@@ -377,7 +377,7 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
-      final list = find.byType(ListView).first;
+      final list = find.byType(CustomScrollView).first;
       await tester.drag(list, const Offset(0, 250));
       await tester.pumpAndSettle();
       expect(tester.getTopLeft(list).dy, 0);

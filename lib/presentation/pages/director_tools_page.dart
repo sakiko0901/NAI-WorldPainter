@@ -197,23 +197,11 @@ class _DirectorToolsPageState extends State<DirectorToolsPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SegmentedButton<DirectorChannel>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(
-                    value: DirectorChannel.gateway7877, label: Text('7877')),
-                ButtonSegment(value: DirectorChannel.ikun, label: Text('ikun')),
-                ButtonSegment(
-                    value: DirectorChannel.official, label: Text('官方')),
-              ],
-              style: SegmentedButton.styleFrom(
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
-              ),
-              selected: {_vm.selectedChannel},
-              onSelectionChanged: disabled
-                  ? null
-                  : (selection) => _vm.selectChannel(selection.first),
+            Text(
+              '当前渠道：${_vm.channelName}',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
             ),
             const SizedBox(height: 12),
             Row(children: [

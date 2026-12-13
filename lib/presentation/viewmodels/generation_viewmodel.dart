@@ -20,6 +20,7 @@ import 'package:nai_huishi/domain/entities/api_endpoint.dart';
 import 'package:nai_huishi/domain/entities/generation_task.dart';
 import 'package:nai_huishi/domain/entities/novelai_route.dart';
 import 'package:nai_huishi/domain/entities/novelai_connection.dart';
+import 'package:nai_huishi/domain/entities/official_novelai_profile.dart';
 import 'package:nai_huishi/domain/entities/vibe_encoding.dart';
 import 'package:nai_huishi/domain/entities/tiled_img2img.dart';
 import 'package:nai_huishi/domain/services/tiled_img2img_service.dart';
@@ -200,6 +201,7 @@ class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
 
   bool get isOfficialEndpoint => _currentNovelAiRoute?.isOfficial ?? false;
 
+  String _officialProfileId = OfficialNovelAiProfile.defaultId;
   String _officialBaseUrl = ApiConstants.officialImageBaseUrl;
 
   bool get isCustomNovelAiEndpoint =>
@@ -447,17 +449,26 @@ class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
     _officialAccountLoading = true;
     notifyListeners();
     try {
-      await _loadOfficialBaseUrl();
+      final profile = await _loadActiveOfficialProfile();
       if (_disposed || !isOfficialEndpoint) return;
-      if (isCustomNovelAiEndpoint) {
+      if (profile.isCustomBaseUrl) {
         _officialAccount = null;
         return;
       }
-      final token = await _officialTokenStore.read();
+      final token = await _officialTokenStore.readForProfile(
+        profile.id,
+        profile.normalizedBaseUrl,
+      );
       if (_disposed || !isOfficialEndpoint || isCustomNovelAiEndpoint) return;
-      if (token == null || token.trim().isEmpty) return;
+      if (token == null || token.trim().isEmpty) {
+        _officialAccount = null;
+        return;
+      }
       final account = await _officialApi.verifyToken(token);
-      if (!_disposed && isOfficialEndpoint && !isCustomNovelAiEndpoint) {
+      if (!_disposed &&
+          isOfficialEndpoint &&
+          !isCustomNovelAiEndpoint &&
+          _officialProfileId == profile.id) {
         _officialAccount = account;
       }
     } catch (_) {
@@ -468,30 +479,38 @@ class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
     }
   }
 
-  Future<String> _loadOfficialBaseUrl() async {
+  Future<OfficialNovelAiProfile> _loadActiveOfficialProfile() async {
     final endpoints =
         await _manageSettings.getEndpoints(ImageProviderType.novelAi);
-    _officialBaseUrl = endpoints
-            .where((ep) => ep.id == AppConstants.novelAiOfficialEndpointId)
-            .firstOrNull
-            ?.baseUrl ??
-        ApiConstants.officialImageBaseUrl;
-    return _officialBaseUrl;
+    final official = endpoints
+        .where((ep) => ep.id == AppConstants.novelAiOfficialEndpointId)
+        .firstOrNull;
+    final profile = official?.effectiveActiveOfficialProfile ??
+        const OfficialNovelAiProfile(id: OfficialNovelAiProfile.defaultId);
+    _officialProfileId = profile.id;
+    _officialBaseUrl = profile.normalizedBaseUrl;
+    return profile;
   }
 
   Future<({OfficialNovelAiApiService api, String token})>
       _resolveOfficialConnection() async {
-    final baseUrl = await _loadOfficialBaseUrl();
-    final token = await _officialTokenStore.readForBaseUrl(baseUrl);
+    final profile = await _loadActiveOfficialProfile();
+    final token = await _officialTokenStore.readForProfile(
+      profile.id,
+      profile.normalizedBaseUrl,
+    );
     if (token == null || token.trim().isEmpty) {
       throw ApiException(
-        message: NovelAiConnection.isCustomBaseUrl(baseUrl)
+        message: profile.isCustomBaseUrl
             ? '请先在 API 配置中填写此自定义渠道的 API Key'
             : '请先在 API 配置中填写 NovelAI 官方 Token',
         code: 'NO_OFFICIAL_TOKEN',
       );
     }
-    return (api: _officialApi.forBaseUrl(baseUrl), token: token);
+    return (
+      api: _officialApi.forBaseUrl(profile.normalizedBaseUrl),
+      token: token,
+    );
   }
 
   // 批量生成
@@ -759,17 +778,20 @@ class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
     final previousSelectedModel = selectedModel;
     final options = <ImageModelOption>[];
 
-    // NovelAI — 聚合全部固定槽位，每个选项保留 endpoint、协议和真实模型。
+    // NovelAI — 聚合全部槽位，每个选项保留 endpoint、协议和真实模型。
     final novelEndpoints =
         await _manageSettings.getEndpoints(ImageProviderType.novelAi);
-    _officialBaseUrl = novelEndpoints
-            .where((ep) => ep.id == AppConstants.novelAiOfficialEndpointId)
-            .firstOrNull
-            ?.baseUrl ??
-        ApiConstants.officialImageBaseUrl;
-    if (NovelAiConnection.isCustomBaseUrl(_officialBaseUrl)) {
+    final officialEndpoint = novelEndpoints
+        .where((ep) => ep.id == AppConstants.novelAiOfficialEndpointId)
+        .firstOrNull;
+    final nextProfile = officialEndpoint?.effectiveActiveOfficialProfile ??
+        const OfficialNovelAiProfile(id: OfficialNovelAiProfile.defaultId);
+    if (_officialProfileId != nextProfile.id ||
+        _officialBaseUrl != nextProfile.normalizedBaseUrl) {
       _officialAccount = null;
     }
+    _officialProfileId = nextProfile.id;
+    _officialBaseUrl = nextProfile.normalizedBaseUrl;
     final activeNovelAiEndpointId =
         await _manageSettings.getActiveEndpointId(ImageProviderType.novelAi);
     final activeNovelAiModel =
@@ -886,6 +908,19 @@ class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
     if (shouldUseActiveNovelAi && selectedModel != activeOption.modelId) {
       selectedModel = activeOption.modelId;
       await _manageSettings.setSelectedModelDraft(selectedModel);
+    } else if (selectedOption == null && selectedModel.startsWith('nai:')) {
+      final legacyModel = _resolveActualModelId(selectedModel);
+      final novelAiOptions = imageModelOptions.where(
+        (option) => option.provider == ImageProviderType.novelAi,
+      );
+      final fallback = novelAiOptions
+              .where((option) => option.actualModel == legacyModel)
+              .firstOrNull ??
+          novelAiOptions.firstOrNull;
+      if (fallback != null) {
+        selectedModel = fallback.modelId;
+        await _manageSettings.setSelectedModelDraft(selectedModel);
+      }
     } else if (selectedModel.isEmpty && options.isNotEmpty) {
       selectedModel = options.first.modelId;
       await _manageSettings.setSelectedModelDraft(selectedModel);
@@ -3058,11 +3093,25 @@ class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
               (taskEffortModels != null &&
                   _v5EffortModels(option.actualModel) == taskEffortModels)),
     );
-    final endpointCandidates = task.endpointId == null
+    var endpointCandidates = task.endpointId == null
         ? candidates.toList(growable: false)
         : candidates
             .where((option) => option.endpointId == task.endpointId)
             .toList(growable: false);
+    if (endpointCandidates.isEmpty &&
+        task.providerType == ImageProviderType.novelAi) {
+      final novelAiOptions = imageModelOptions.where(
+        (option) => option.provider == ImageProviderType.novelAi,
+      );
+      final officialOnly = novelAiOptions.isNotEmpty &&
+          novelAiOptions.every(
+            (option) =>
+                option.endpointId == AppConstants.novelAiOfficialEndpointId,
+          );
+      if (officialOnly) {
+        endpointCandidates = candidates.toList(growable: false);
+      }
+    }
     final matched = endpointCandidates
             .where((option) => option.actualModel == task.model)
             .firstOrNull ??

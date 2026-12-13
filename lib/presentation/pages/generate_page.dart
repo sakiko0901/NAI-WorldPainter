@@ -241,7 +241,7 @@ class _GeneratePageState extends State<GeneratePage> {
         Positioned.fill(
           child: StudioBackground(
             headerGridInset: MediaQuery.paddingOf(context).top + 12,
-            image: imagePath != null && File(imagePath).existsSync()
+            image: imagePath != null && imagePath.isNotEmpty
                 ? ResizeImage(FileImage(File(imagePath)), width: 600)
                 : null,
           ),
@@ -730,12 +730,10 @@ class _GeneratePageState extends State<GeneratePage> {
     required String editorTitle,
     required Future<void> Function(String value) onExpandedSubmit,
     bool showExpandButton = true,
+    String? protectionScopeKey,
   }) {
     return PromptEditorField(
       controller: controller,
-      showFooter: identical(controller, _promptController),
-      transparentBackground: _vm.transparentBackground,
-      onTransparentBackgroundChanged: _vm.updateTransparentBackground,
       numericEmphasisEnabled: _numericEmphasisEnabled,
       focusNode: focusNode,
       hintText: hintText,
@@ -744,6 +742,7 @@ class _GeneratePageState extends State<GeneratePage> {
       editorTitle: editorTitle,
       onExpandedSubmit: onExpandedSubmit,
       showExpandButton: showExpandButton,
+      protectionScopeKey: protectionScopeKey,
     );
   }
 
@@ -799,6 +798,7 @@ class _GeneratePageState extends State<GeneratePage> {
             title: '正向提示词',
             initialValue: _promptController.text,
             numericEmphasisEnabled: _numericEmphasisEnabled,
+            protectionScopeKey: 'main_positive',
             onSubmitted: _vm.updatePrompt,
           ),
           icon: const Icon(CupertinoIcons.arrow_up_left_arrow_down_right,
@@ -827,6 +827,8 @@ class _GeneratePageState extends State<GeneratePage> {
                 role: StudioEntranceRole.content,
                 child: _buildPromptField(
                   showExpandButton: negative,
+                  protectionScopeKey:
+                      negative ? 'main_negative' : 'main_positive',
                   controller:
                       negative ? _negativeController : _promptController,
                   focusNode: negative ? _negativeFocusNode : _promptFocusNode,
@@ -1864,7 +1866,23 @@ class _GenerationSettingsPage extends StatelessWidget {
                       const SizedBox(height: 24),
                       Text('高级参数',
                           style: Theme.of(context).textTheme.titleMedium),
-                      const SizedBox(height: 20),
+                      const SizedBox(height: 12),
+                      SwitchListTile.adaptive(
+                        key: const ValueKey('generation-transparent-background'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('透明背景',
+                            style: TextStyle(
+                                fontSize: 15, fontWeight: FontWeight.w700)),
+                        subtitle: Text(
+                          '生成时自动请求透明背景',
+                          style: TextStyle(
+                              fontSize: 12, color: colors.onSurfaceVariant),
+                        ),
+                        value: vm.transparentBackground,
+                        onChanged: (value) =>
+                            vm.updateTransparentBackground(value),
+                      ),
+                      const SizedBox(height: 12),
                       const AdvancedParametersPage(embedded: true),
                     ],
                   ]),

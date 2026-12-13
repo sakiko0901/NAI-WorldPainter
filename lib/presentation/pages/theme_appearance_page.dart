@@ -31,15 +31,19 @@ class _ThemeAppearancePageState extends State<ThemeAppearancePage> {
     _frostedGlassEnabled = widget.frostedGlassEnabled;
   }
 
-  void _select(AppearanceMode mode) {
-    setState(() => _selectedMode = mode);
-    widget.onAppearanceChanged(mode);
+  @override
+  void didUpdateWidget(covariant ThemeAppearancePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.appearanceMode != widget.appearanceMode) {
+      _selectedMode = widget.appearanceMode;
+    }
+    if (oldWidget.frostedGlassEnabled != widget.frostedGlassEnabled) {
+      _frostedGlassEnabled = widget.frostedGlassEnabled;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final glass = FrostedTheme.of(context);
-
     return Scaffold(
       appBar: AppBar(
         backgroundColor: Colors.transparent,
@@ -52,65 +56,137 @@ class _ThemeAppearancePageState extends State<ThemeAppearancePage> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
-          Material(
-            color: glass.panel,
-            clipBehavior: Clip.antiAlias,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-              side: glass.appearanceMode == AppearanceMode.coffeePaper
-                  ? BorderSide(color: glass.border)
-                  : BorderSide.none,
-            ),
-            child: Column(
-              children: [
-                _AppearanceOption(
-                  icon: CupertinoIcons.sun_max_fill,
-                  title: '亮色',
-                  selected: _selectedMode == AppearanceMode.light,
-                  onTap: () => _select(AppearanceMode.light),
-                ),
-                const Divider(height: 1, indent: 58),
-                _AppearanceOption(
-                  icon: CupertinoIcons.moon_stars_fill,
-                  title: '暗色',
-                  selected: _selectedMode == AppearanceMode.dark,
-                  onTap: () => _select(AppearanceMode.dark),
-                ),
-                const Divider(height: 1, indent: 58),
-                _AppearanceOption(
-                  icon: CupertinoIcons.doc_text_fill,
-                  title: '咖啡纸',
-                  selected: _selectedMode == AppearanceMode.coffeePaper,
-                  onTap: () => _select(AppearanceMode.coffeePaper),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 20),
-          Material(
-            color: glass.panel,
-            clipBehavior: Clip.antiAlias,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-              side: glass.appearanceMode == AppearanceMode.coffeePaper
-                  ? BorderSide(color: glass.border)
-                  : BorderSide.none,
-            ),
-            child: SwitchListTile.adaptive(
-              key: const ValueKey('frosted-glass-switch'),
-              title: const Text('毛玻璃效果'),
-              subtitle: const Text('关闭后停用界面模糊与图片氛围背景，保留配色和布局'),
-              value: _frostedGlassEnabled,
-              onChanged: widget.onFrostedGlassChanged == null
-                  ? null
-                  : (enabled) {
-                      setState(() => _frostedGlassEnabled = enabled);
-                      widget.onFrostedGlassChanged!(enabled);
-                    },
-            ),
+          ThemeAppearanceSection(
+            appearanceMode: _selectedMode,
+            onAppearanceChanged: (mode) {
+              setState(() => _selectedMode = mode);
+              widget.onAppearanceChanged(mode);
+            },
+            frostedGlassEnabled: _frostedGlassEnabled,
+            onFrostedGlassChanged: widget.onFrostedGlassChanged == null
+                ? null
+                : (enabled) {
+                    setState(() => _frostedGlassEnabled = enabled);
+                    widget.onFrostedGlassChanged!(enabled);
+                  },
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Reusable appearance & frosted glass selector shared between standalone and
+/// consolidated settings screens.
+class ThemeAppearanceSection extends StatefulWidget {
+  final AppearanceMode appearanceMode;
+  final ValueChanged<AppearanceMode> onAppearanceChanged;
+  final bool frostedGlassEnabled;
+  final ValueChanged<bool>? onFrostedGlassChanged;
+
+  const ThemeAppearanceSection({
+    super.key,
+    required this.appearanceMode,
+    required this.onAppearanceChanged,
+    this.frostedGlassEnabled = true,
+    this.onFrostedGlassChanged,
+  });
+
+  @override
+  State<ThemeAppearanceSection> createState() => _ThemeAppearanceSectionState();
+}
+
+class _ThemeAppearanceSectionState extends State<ThemeAppearanceSection> {
+  late AppearanceMode _selectedMode;
+  late bool _frostedGlassEnabled;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedMode = widget.appearanceMode;
+    _frostedGlassEnabled = widget.frostedGlassEnabled;
+  }
+
+  @override
+  void didUpdateWidget(covariant ThemeAppearanceSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.appearanceMode != widget.appearanceMode) {
+      _selectedMode = widget.appearanceMode;
+    }
+    if (oldWidget.frostedGlassEnabled != widget.frostedGlassEnabled) {
+      _frostedGlassEnabled = widget.frostedGlassEnabled;
+    }
+  }
+
+  void _select(AppearanceMode mode) {
+    setState(() => _selectedMode = mode);
+    widget.onAppearanceChanged(mode);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final glass = FrostedTheme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Material(
+          color: glass.panel,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: glass.appearanceMode == AppearanceMode.coffeePaper
+                ? BorderSide(color: glass.border)
+                : BorderSide.none,
+          ),
+          child: Column(
+            children: [
+              _AppearanceOption(
+                icon: CupertinoIcons.sun_max_fill,
+                title: '亮色',
+                selected: _selectedMode == AppearanceMode.light,
+                onTap: () => _select(AppearanceMode.light),
+              ),
+              const Divider(height: 1, indent: 58),
+              _AppearanceOption(
+                icon: CupertinoIcons.moon_stars_fill,
+                title: '暗色',
+                selected: _selectedMode == AppearanceMode.dark,
+                onTap: () => _select(AppearanceMode.dark),
+              ),
+              const Divider(height: 1, indent: 58),
+              _AppearanceOption(
+                icon: CupertinoIcons.doc_text_fill,
+                title: '咖啡纸',
+                selected: _selectedMode == AppearanceMode.coffeePaper,
+                onTap: () => _select(AppearanceMode.coffeePaper),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        Material(
+          color: glass.panel,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: glass.appearanceMode == AppearanceMode.coffeePaper
+                ? BorderSide(color: glass.border)
+                : BorderSide.none,
+          ),
+          child: SwitchListTile.adaptive(
+            key: const ValueKey('frosted-glass-switch'),
+            title: const Text('毛玻璃效果'),
+            subtitle: const Text('关闭后停用界面模糊与图片氛围背景，保留配色和布局'),
+            value: _frostedGlassEnabled,
+            onChanged: widget.onFrostedGlassChanged == null
+                ? null
+                : (enabled) {
+                    setState(() => _frostedGlassEnabled = enabled);
+                    widget.onFrostedGlassChanged!(enabled);
+                  },
+          ),
+        ),
+      ],
     );
   }
 }

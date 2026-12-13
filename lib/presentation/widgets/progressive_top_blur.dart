@@ -11,6 +11,7 @@ class ProgressiveTopBlur extends StatelessWidget {
     required this.scrollOffset,
   });
 
+  static const fullBlurOffset = 32.0;
   final ValueListenable<double> scrollOffset;
 
   @override
@@ -28,7 +29,8 @@ class ProgressiveTopBlur extends StatelessWidget {
     return ValueListenableBuilder<double>(
       valueListenable: scrollOffset,
       builder: (context, offset, _) {
-        final t = Curves.easeOut.transform((offset / 32.0).clamp(0.0, 1.0));
+        final t =
+            Curves.easeOut.transform((offset / fullBlurOffset).clamp(0.0, 1.0));
         if (t <= 0.005) return const SizedBox.shrink();
 
         final passes = [

@@ -187,9 +187,8 @@ class LlmChatRepositoryImpl implements LlmChatRepository {
     final userId = await _local.insertMessage(userMessage);
 
     // 更新 session title（如果是第一条用户消息）
-    final allMessages = await _local.listMessages(sessionId);
     final existingSession = await _local.getSession(sessionId);
-    if (existingSession != null && allMessages.length == 1) {
+    if (existingSession != null && await _local.hasSingleMessage(sessionId)) {
       final preview = storeContent.replaceAll(RegExp(r'\s+'), ' ').trim();
       final title = preview.length > 20 ? preview.substring(0, 20) : preview;
       await _local.updateSession(existingSession.copyWith(
@@ -327,9 +326,8 @@ class LlmChatRepositoryImpl implements LlmChatRepository {
     final userId = await _local.insertMessage(userMessage);
 
     // 2. 更新 session title（如果是第一条用户消息）
-    final allMessages = await _local.listMessages(sessionId);
     final existingSession = await _local.getSession(sessionId);
-    if (existingSession != null && allMessages.length == 1) {
+    if (existingSession != null && await _local.hasSingleMessage(sessionId)) {
       final preview = storeContent.replaceAll(RegExp(r'\s+'), ' ').trim();
       final title = preview.length > 20 ? preview.substring(0, 20) : preview;
       await _local.updateSession(existingSession.copyWith(

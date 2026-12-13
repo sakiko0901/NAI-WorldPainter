@@ -19,6 +19,7 @@ import 'package:nai_huishi/domain/agents/tools/read_current_prompts_tool.dart';
 import 'package:nai_huishi/domain/agents/tools/write_prompt_tool.dart';
 import 'package:nai_huishi/domain/entities/api_endpoint.dart';
 import 'package:nai_huishi/domain/entities/generation_task.dart';
+import 'package:nai_huishi/domain/entities/official_novelai_profile.dart';
 import 'package:nai_huishi/domain/entities/tiled_img2img.dart';
 import 'package:nai_huishi/domain/repositories/generation_repository.dart';
 import 'package:nai_huishi/domain/repositories/history_repository.dart';
@@ -2508,6 +2509,92 @@ void main() {
     expect(viewModel.preciseReferences, task.preciseReferences);
   });
 
+  test(
+      'loadModels applies active official profile channel name, switches token/URL, and migrates stale 7877 draft',
+      () async {
+    final directory =
+        await Directory.systemTemp.createTemp('vm_multi_profile_');
+    addTearDown(() => directory.delete(recursive: true));
+    final source = await _writeTestPng(directory, 'source.png', 16, 16);
+    final upscaled = await _writeTestPng(directory, 'up.png', 32, 32);
+
+    const profiles = [
+      OfficialNovelAiProfile(
+        id: OfficialNovelAiProfile.defaultId,
+        name: '官方主号',
+        baseUrl: ApiConstants.officialImageBaseUrl,
+      ),
+      OfficialNovelAiProfile(
+        id: 'backup-official',
+        name: '官渠备用',
+        baseUrl: ApiConstants.officialImageBaseUrl,
+      ),
+      OfficialNovelAiProfile(
+        id: 'relay-1',
+        name: '中转官渠',
+        baseUrl: 'https://relay.example/official',
+      ),
+    ];
+
+    final settings = _SettingsRepository()
+      ..selectedModelDraft = 'nai:7877:nai-diffusion-5-full'
+      ..activeNovelAiEndpointId = AppConstants.novelAiOfficialEndpointId
+      ..activeNovelAiModel = 'nai-diffusion-5-full'
+      ..novelAiEndpoints = [
+        const ApiEndpoint(
+          id: AppConstants.novelAiOfficialEndpointId,
+          name: 'NovelAI 官方',
+          baseUrl: ApiConstants.officialImageBaseUrl,
+          apiKey: '',
+          models: ['nai-diffusion-5-full', 'nai-diffusion-4-5-full'],
+          protocol: AppConstants.novelAiOfficialProtocol,
+        ).withOfficialProfiles(profiles, activeProfileId: 'backup-official'),
+      ];
+    final tokenStore = _TestOfficialNovelAiTokenStore(
+      'main-token',
+      {
+        'backup-official|${ApiConstants.officialImageBaseUrl}': 'backup-token',
+        'relay-1|https://relay.example/official': 'relay-token',
+      },
+    );
+    final api = _TestOfficialNovelAiApiService(upscaleOutputPath: upscaled.path);
+    final history = _MemoryHistoryRepository();
+    final queue =
+        GenerationQueue(_SuccessfulGenerationRepository(source.path), history);
+    addTearDown(queue.dispose);
+
+    final vm = _createGenerationViewModel(
+      generateImage: GenerateImageUseCase(history),
+      manageSettings: ManageSettingsUseCase(settings),
+      saveImage: SaveImageUseCase(history),
+      queue: queue,
+      officialApi: api,
+      officialTokenStore: tokenStore,
+    );
+    addTearDown(vm.dispose);
+
+    await vm.loadModels();
+    expect(vm.selectedModel, 'nai:official:nai-diffusion-5-full');
+    expect(vm.currentModelOption?.endpointName, '官渠备用');
+    expect(vm.isCustomNovelAiEndpoint, isFalse);
+
+    await vm.upscaleFileWithOfficial(source.path, 2);
+    expect(api.lastRequestedBaseUrl, ApiConstants.officialImageBaseUrl);
+    expect(api.upscaleRequests.last.token, 'backup-token');
+
+    settings.novelAiEndpoints = [
+      settings.novelAiEndpoints.single
+          .withOfficialProfiles(profiles, activeProfileId: 'relay-1'),
+    ];
+    await vm.loadModels();
+    expect(vm.currentModelOption?.endpointName, '中转官渠');
+    expect(vm.isCustomNovelAiEndpoint, isTrue);
+
+    await vm.upscaleFileWithOfficial(source.path, 2);
+    expect(api.lastRequestedBaseUrl, 'https://relay.example/official');
+    expect(api.upscaleRequests.last.token, 'relay-token');
+  });
+
   test('official upscale records dimensions from the returned PNG', () async {
     final directory = await Directory.systemTemp.createTemp('vm_upscale_');
     addTearDown(() => directory.delete(recursive: true));
@@ -3011,15 +3098,10 @@ GenerationViewModel _createGenerationViewModel({
     );
 
 class _TestOfficialNovelAiApiService extends OfficialNovelAiApiService {
-  _TestOfficialNovelAiApiService({
-    this.upscaleOutputPath,
-    this.enhanceOutputPath,
-    this.processingGate,
-  });
-
   final String? upscaleOutputPath;
   final String? enhanceOutputPath;
   final Completer<void>? processingGate;
+  String? lastRequestedBaseUrl;
   final upscaleRequests = <({String imagePath, String token, int scale})>[];
   final enhanceRequests = <({
     String imagePath,
@@ -3030,6 +3112,18 @@ class _TestOfficialNovelAiApiService extends OfficialNovelAiApiService {
     double scale,
     double scaleValue,
   })>[];
+
+  _TestOfficialNovelAiApiService({
+    this.upscaleOutputPath,
+    this.enhanceOutputPath,
+    this.processingGate,
+  });
+
+  @override
+  OfficialNovelAiApiService forBaseUrl(String baseUrl) {
+    lastRequestedBaseUrl = baseUrl;
+    return this;
+  }
 
   @override
   Future<OfficialNovelAiAccount> verifyToken(String token) async =>
@@ -3091,12 +3185,24 @@ class _TestOfficialNovelAiApiService extends OfficialNovelAiApiService {
 }
 
 class _TestOfficialNovelAiTokenStore extends OfficialNovelAiTokenStore {
-  _TestOfficialNovelAiTokenStore([this.token]);
+  _TestOfficialNovelAiTokenStore([this.token, Map<String, String>? byProfile])
+      : byProfile = byProfile ?? const {};
 
   final String? token;
+  final Map<String, String> byProfile;
 
   @override
   Future<String?> read() async => token;
+
+  @override
+  Future<String?> readForProfile(String? profileId, String baseUrl) async {
+    if (profileId == null ||
+        profileId.isEmpty ||
+        profileId == OfficialNovelAiProfile.defaultId) {
+      return super.readForProfile(profileId, baseUrl);
+    }
+    return byProfile['$profileId|$baseUrl'];
+  }
 }
 
 class _TestDailyStatsLocalDatasource implements DailyStatsLocalDatasource {
@@ -3372,8 +3478,11 @@ class _SettingsRepository implements SettingsRepository {
   @override
   Future<void> setStepsLocked(bool value) async => savedStepsLocked = value;
 
+  String? selectedModelDraft = 'model';
+
   @override
-  Future<void> setSelectedModelDraft(String value) async {}
+  Future<void> setSelectedModelDraft(String value) async =>
+      selectedModelDraft = value;
 
   @override
   Future<void> setSelectedResolutionDraft(String value) async {}
@@ -3433,7 +3542,7 @@ class _SettingsRepository implements SettingsRepository {
       savedInpaintCharacters;
 
   @override
-  Future<String?> getSelectedModelDraft() async => 'model';
+  Future<String?> getSelectedModelDraft() async => selectedModelDraft;
 
   @override
   Future<String> getImageProviderGptModel() async => '';

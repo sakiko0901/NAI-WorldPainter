@@ -17,6 +17,7 @@ import 'package:nai_huishi/core/constants/api_constants.dart';
 import 'package:nai_huishi/core/errors/exceptions.dart';
 import 'package:nai_huishi/domain/entities/api_endpoint.dart';
 import 'package:nai_huishi/domain/entities/generation_task.dart';
+import 'package:nai_huishi/domain/entities/official_novelai_profile.dart';
 import 'package:nai_huishi/domain/entities/vibe_encoding.dart';
 import 'package:nai_huishi/domain/repositories/settings_repository.dart';
 import 'package:nai_huishi/domain/repositories/vibe_encoding_repository.dart';
@@ -451,6 +452,127 @@ void main() {
         ),
       ),
     );
+  });
+
+  test(
+      'multi-profile official endpoint uses active profile URL and isolated key',
+      () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final tokens = OfficialNovelAiTokenStore();
+    await tokens.writeForProfile(
+      OfficialNovelAiProfile.defaultId,
+      ApiConstants.officialImageBaseUrl,
+      'official-main-token',
+    );
+    await tokens.writeForProfile(
+      'official-alt',
+      ApiConstants.officialImageBaseUrl,
+      'official-alt-token',
+    );
+    await tokens.writeForProfile(
+      'relay-a',
+      'https://relay-a.example/nai',
+      'relay-a-key',
+    );
+    await tokens.writeForProfile(
+      'relay-b',
+      'https://relay-b.example/nai',
+      'relay-b-key',
+    );
+
+    const profiles = [
+      OfficialNovelAiProfile(
+        id: OfficialNovelAiProfile.defaultId,
+        name: '官渠主号',
+        baseUrl: ApiConstants.officialImageBaseUrl,
+      ),
+      OfficialNovelAiProfile(
+        id: 'official-alt',
+        name: '官渠小号',
+        baseUrl: ApiConstants.officialImageBaseUrl,
+      ),
+      OfficialNovelAiProfile(
+        id: 'relay-a',
+        name: '中转A',
+        baseUrl: 'https://relay-a.example/nai',
+      ),
+      OfficialNovelAiProfile(
+        id: 'relay-b',
+        name: '中转B',
+        baseUrl: 'https://relay-b.example/nai',
+      ),
+      OfficialNovelAiProfile(
+        id: 'empty-profile',
+        name: '未填Key配置',
+        baseUrl: ApiConstants.officialImageBaseUrl,
+      ),
+    ];
+
+    final settingsRepo = _FakeSettingsRepository(
+      endpoints: [
+        const ApiEndpoint(
+          id: AppConstants.novelAiOfficialEndpointId,
+          name: 'NovelAI 官方',
+          baseUrl: ApiConstants.officialImageBaseUrl,
+          apiKey: '',
+          models: ['nai-diffusion-5-full'],
+          protocol: AppConstants.novelAiOfficialProtocol,
+        ).withOfficialProfiles(profiles, activeProfileId: 'official-alt'),
+      ],
+      activeId: AppConstants.novelAiOfficialEndpointId,
+    );
+    final adapter = _CaptureNativeAdapter();
+    final repository = GenerationRepositoryImpl(
+      apiService: _RecordingNovelAiService(),
+      officialApiService: OfficialNovelAiApiService(
+        Dio(BaseOptions(baseUrl: ApiConstants.officialImageBaseUrl))
+          ..httpClientAdapter = adapter,
+      ),
+      officialTokenStore: tokens,
+      gptApiService: GptApiService(Dio()),
+      nanoApiService: NanoBananaApiService(Dio()),
+      settingsRepo: settingsRepo,
+      vibeEncodingRepo: _FakeVibeEncodingRepository(),
+    );
+
+    await expectLater(
+      repository.submitGeneration(_task(
+        endpointId: AppConstants.novelAiOfficialEndpointId,
+        protocol: AppConstants.novelAiOfficialProtocol,
+      )),
+      throwsA(isA<ApiException>()),
+    );
+    expect(adapter.requests.last.headers['Authorization'],
+        'Bearer official-alt-token');
+    expect(adapter.requests.last.uri.toString(),
+        '${ApiConstants.officialImageBaseUrl}${ApiConstants.officialGenerateImageStream}');
+
+    settingsRepo.endpoints[0] = settingsRepo.endpoints[0]
+        .withOfficialProfiles(profiles, activeProfileId: 'relay-b');
+    await expectLater(
+      repository.submitGeneration(_task(
+        endpointId: AppConstants.novelAiOfficialEndpointId,
+        protocol: AppConstants.novelAiOfficialProtocol,
+      )),
+      throwsA(isA<ApiException>()),
+    );
+    expect(adapter.requests.last.headers['Authorization'], 'Bearer relay-b-key');
+    expect(adapter.requests.last.uri.toString(),
+        'https://relay-b.example/nai${ApiConstants.officialGenerateImage}');
+
+    // Unconfigured secondary official profile must never fall back to default token.
+    final beforeCount = adapter.requests.length;
+    settingsRepo.endpoints[0] = settingsRepo.endpoints[0]
+        .withOfficialProfiles(profiles, activeProfileId: 'empty-profile');
+    await expectLater(
+      repository.submitGeneration(_task(
+        endpointId: AppConstants.novelAiOfficialEndpointId,
+        protocol: AppConstants.novelAiOfficialProtocol,
+      )),
+      throwsA(isA<ApiException>()
+          .having((e) => e.code, 'code', 'NO_OFFICIAL_TOKEN')),
+    );
+    expect(adapter.requests.length, beforeCount);
   });
 }
 

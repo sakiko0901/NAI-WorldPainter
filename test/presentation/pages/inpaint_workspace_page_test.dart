@@ -8,7 +8,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nai_huishi/core/services/background_keepalive_service.dart';
+import 'package:nai_huishi/data/datasources/local/inpaint_workspace_draft_store.dart';
 import 'package:nai_huishi/domain/entities/inpaint_workspace.dart';
+import 'package:nai_huishi/domain/usecases/get_history.dart';
+import 'package:nai_huishi/presentation/viewmodels/history_viewmodel.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image/image.dart' as img;
 import 'package:nai_huishi/core/di/injection.dart';
 import 'package:nai_huishi/core/queue/generation_queue.dart';
@@ -1252,6 +1258,360 @@ void main() {
     expect(find.text('结果图层 1'), findsOneWidget);
     await _captureBoundary(tester, key, 'inpaint-applied-revision.png');
   });
+
+  testWidgets(
+      'applying an inpaint layer composes full workspace image into history while unapplied candidates do not',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 1600);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    cleanupOutputAfterUnmount = true;
+    final externalDir = Directory.systemTemp.createTempSync('inpaint_ext_');
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 250)),
+      );
+      tester.binding.imageCache.clear();
+      tester.binding.imageCache.clearLiveImages();
+      try {
+        if (await outputDirectory.exists()) {
+          await outputDirectory.delete(recursive: true);
+        }
+        if (await externalDir.exists()) {
+          await externalDir.delete(recursive: true);
+        }
+      } on PathAccessException {
+        // Windows may hold decoded FileImage data until the test engine exits.
+      }
+    });
+    _setDocumentsDirectory(tester, outputDirectory);
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    final recordingHistory = _RecordingHistoryRepository();
+    sl.allowReassignment = true;
+    sl.registerSingleton<SharedPreferences>(preferences);
+    sl.registerSingleton<InpaintWorkspaceDraftStore>(
+      InpaintWorkspaceDraftStore(preferences),
+    );
+    sl.registerSingleton<HistoryRepository>(recordingHistory);
+    final historyVm = HistoryViewModel(
+      GetHistoryUseCase(recordingHistory),
+      sl<GenerationQueue>(),
+    );
+    addTearDown(historyVm.dispose);
+    sl.registerSingleton<HistoryViewModel>(historyVm);
+
+    final greenSource = img.Image(width: 256, height: 256, numChannels: 4);
+    img.fill(greenSource, color: img.ColorRgba8(0, 255, 0, 255));
+    final externalFile = File(p.join(externalDir.path, 'source_256.png'));
+    externalFile.writeAsBytesSync(img.encodePng(greenSource), flush: true);
+
+    await tester.pumpWidget(
+      _host(
+        SingleChildScrollView(
+          child: InpaintWorkspaceCard(
+            nextBatchDelay: () => const Duration(milliseconds: 10),
+          ),
+        ),
+      ),
+    );
+    vm.selectedResolution = '128x128';
+    await _loadWorkspaceImageFromPath(tester, vm, externalFile.path);
+    await _selectDrawingTool(tester, '画笔');
+    final stage = find.byKey(const ValueKey('inpaint-workspace-stage'));
+    await tester.ensureVisible(stage);
+    final gesture = await tester.startGesture(tester.getRect(stage).center);
+    await gesture.moveBy(const Offset(24, 0));
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    vm.batchCount = 2;
+    expect(
+      await _generateWhilePumping(tester, vm.inpaintWorkspaceHandler!),
+      isTrue,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('候选结果 2 / 2'), findsOneWidget);
+    // Unapplied candidates must never write to history.
+    expect(recordingHistory.savedTasks, isEmpty);
+
+    await tester
+        .ensureVisible(find.byKey(const ValueKey('inpaint-apply-candidate')));
+    await tester.tap(find.byKey(const ValueKey('inpaint-apply-candidate')));
+    for (var attempt = 0; attempt < 200; attempt++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      if (recordingHistory.savedTasks.isNotEmpty &&
+          historyVm.history.isNotEmpty) {
+        break;
+      }
+    }
+    expect(recordingHistory.savedTasks, hasLength(1));
+    final saved = recordingHistory.savedTasks.single;
+    expect(saved.status, 'success');
+    expect(saved.mode, GenerationMode.inpainting);
+    expect(saved.width, 256);
+    expect(saved.height, 256);
+    expect(saved.size, '256x256');
+    expect(saved.isInternal, isFalse);
+    expect(saved.imagePath, isNotNull);
+    expect(File(saved.imagePath!).existsSync(), isTrue);
+    final composed =
+        img.decodePng(File(saved.imagePath!).readAsBytesSync())!;
+    expect(composed.width, 256);
+    expect(composed.height, 256);
+    // Corner stays original green; center bears applied magenta patch.
+    final corner = composed.getPixel(0, 0);
+    expect(corner.r.toInt(), 0);
+    expect(corner.g.toInt(), 255);
+    expect(composed.getPixel(128, 128).r.toInt(), 247);
+    expect(historyVm.history, hasLength(1));
+    await tester.pump(const Duration(seconds: 2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'inpaint workspace persists draft across simulated process restart even when external temp image is deleted',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 1600);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    cleanupOutputAfterUnmount = true;
+    final externalDir = Directory.systemTemp.createTempSync('inpaint_draft_');
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 250)),
+      );
+      tester.binding.imageCache.clear();
+      tester.binding.imageCache.clearLiveImages();
+      try {
+        if (await outputDirectory.exists()) {
+          await outputDirectory.delete(recursive: true);
+        }
+        if (await externalDir.exists()) {
+          await externalDir.delete(recursive: true);
+        }
+      } on PathAccessException {
+        // Windows may hold decoded FileImage data until the test engine exits.
+      }
+    });
+    _setDocumentsDirectory(tester, outputDirectory);
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    final draftStore = InpaintWorkspaceDraftStore(preferences);
+    sl.allowReassignment = true;
+    sl.registerSingleton<SharedPreferences>(preferences);
+    sl.registerSingleton<InpaintWorkspaceDraftStore>(draftStore);
+
+    final sourceImage = img.Image(width: 256, height: 256, numChannels: 4);
+    img.fill(sourceImage, color: img.ColorRgba8(30, 140, 220, 255));
+    final externalFile = File(p.join(externalDir.path, 'picked_temp.png'));
+    externalFile.writeAsBytesSync(img.encodePng(sourceImage), flush: true);
+
+    await tester.pumpWidget(
+      _host(
+        SingleChildScrollView(
+          child: InpaintWorkspaceCard(
+            nextBatchDelay: () => const Duration(milliseconds: 10),
+          ),
+        ),
+      ),
+    );
+    vm.selectedResolution = '128x128';
+    await _loadWorkspaceImageFromPath(tester, vm, externalFile.path);
+    expect(
+      p.basename(vm.sourceImagePath!),
+      startsWith('inpaint_source_'),
+    );
+    // Simulate Android evicting the temporary picker image on disk.
+    externalFile.deleteSync();
+
+    await _selectDrawingTool(tester, '画笔');
+    final stage = find.byKey(const ValueKey('inpaint-workspace-stage'));
+    await tester.ensureVisible(stage);
+    final gesture = await tester.startGesture(tester.getRect(stage).center);
+    await gesture.moveBy(const Offset(30, 0));
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    await _openWorkspaceMenu(tester);
+    for (final key in ['inpaint-color-correct', 'inpaint-ignore-original']) {
+      final setting = find.byKey(ValueKey(key));
+      await tester.ensureVisible(setting);
+      await tester.tap(setting);
+      await tester.pumpAndSettle();
+    }
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inpaint-workspace-menu-toggle')),
+    );
+    await tester
+        .tap(find.byKey(const ValueKey('inpaint-workspace-menu-toggle')));
+    await tester.pumpAndSettle();
+
+    vm.batchCount = 1;
+    expect(
+      await _generateWhilePumping(tester, vm.inpaintWorkspaceHandler!),
+      isTrue,
+    );
+    await tester.pumpAndSettle();
+    await tester
+        .ensureVisible(find.byKey(const ValueKey('inpaint-apply-candidate')));
+    await tester.tap(find.byKey(const ValueKey('inpaint-apply-candidate')));
+    await tester.pumpAndSettle();
+    expect(find.text('结果图层 1'), findsOneWidget);
+
+    // Generate another candidate batch and leave comparison review open.
+    expect(
+      await _generateWhilePumping(tester, vm.inpaintWorkspaceHandler!),
+      isTrue,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('候选结果 1 / 1'), findsOneWidget);
+    expect(find.byType(InpaintComparison), findsOneWidget);
+
+    // Simulate OS killing the app and relaunching with empty in-memory VM state.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    final relaunchedVm = _InpaintGenerationFake()
+      ..setGenerationMode(GenerationMode.inpainting)
+      ..selectedResolution = '128x128';
+    addTearDown(relaunchedVm.dispose);
+    sl.registerSingleton<GenerationViewModel>(relaunchedVm);
+
+    await tester.pumpWidget(
+      _host(
+        SingleChildScrollView(
+          child: InpaintWorkspaceCard(
+            nextBatchDelay: () => const Duration(milliseconds: 10),
+          ),
+        ),
+      ),
+    );
+    for (var attempt = 0; attempt < 40; attempt++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+      if (find.text('结果图层 1').evaluate().isNotEmpty &&
+          find.byType(InpaintComparison).evaluate().isNotEmpty) {
+        break;
+      }
+    }
+    await tester.pumpAndSettle();
+
+    expect(find.text('点击选择图片'), findsNothing);
+    expect(find.text('结果图层 1'), findsOneWidget);
+    expect(find.text('候选结果 1 / 1'), findsOneWidget);
+    expect(find.byType(InpaintComparison), findsOneWidget);
+    expect(relaunchedVm.colorCorrect, isFalse);
+    expect(relaunchedVm.disabledOriginalImage, isTrue);
+
+    await tester.tap(find.text('回到编辑'));
+    await tester.pumpAndSettle();
+    final cache = (tester
+            .widget<CustomPaint>(
+              find.byKey(const ValueKey('inpaint-live-mask')),
+            )
+            .painter! as InpaintCanvasPainter)
+        .maskController!;
+    expect(cache.strokes, isNotEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'inpaint generation acquires and releases BackgroundKeepAliveService and lifecycle paused flushes draft',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 1200);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    cleanupOutputAfterUnmount = true;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 250)),
+      );
+      tester.binding.imageCache.clear();
+      tester.binding.imageCache.clearLiveImages();
+      try {
+        if (await outputDirectory.exists()) {
+          await outputDirectory.delete(recursive: true);
+        }
+      } on PathAccessException {
+        // Windows may hold decoded FileImage data until the test engine exits.
+      }
+    });
+    _setDocumentsDirectory(tester, outputDirectory);
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    final draftStore = InpaintWorkspaceDraftStore(preferences);
+    sl.allowReassignment = true;
+    sl.registerSingleton<SharedPreferences>(preferences);
+    sl.registerSingleton<InpaintWorkspaceDraftStore>(draftStore);
+
+    await tester.pumpWidget(
+      _host(
+        SingleChildScrollView(
+          child: InpaintWorkspaceCard(
+            nextBatchDelay: () => const Duration(milliseconds: 10),
+          ),
+        ),
+      ),
+    );
+    await _loadWorkspaceImage(tester, vm);
+    await _selectDrawingTool(tester, '画笔');
+    final stage = find.byKey(const ValueKey('inpaint-workspace-stage'));
+    await tester.ensureVisible(stage);
+    final stroke = await tester.startGesture(tester.getRect(stage).center);
+    await stroke.moveBy(const Offset(20, 0));
+    await stroke.up();
+    await tester.pumpAndSettle();
+
+    final beforeAcquire = BackgroundKeepAliveService.instance.debugAcquireCount;
+    vm.batchCount = 1;
+    expect(
+      await _generateWhilePumping(tester, vm.inpaintWorkspaceHandler!),
+      isTrue,
+    );
+    expect(
+      BackgroundKeepAliveService.instance.debugAcquireCount,
+      beforeAcquire + 1,
+    );
+    expect(BackgroundKeepAliveService.instance.debugRefCount, 0);
+
+    generationRepository.failNext = true;
+    expect(
+      await _generateWhilePumping(tester, vm.inpaintWorkspaceHandler!),
+      isTrue,
+    );
+    expect(
+      BackgroundKeepAliveService.instance.debugAcquireCount,
+      beforeAcquire + 2,
+    );
+    expect(BackgroundKeepAliveService.instance.debugRefCount, 0);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(milliseconds: 50));
+    final savedDraft = draftStore.load();
+    expect(savedDraft, isNotNull);
+    expect(savedDraft!.strokes, isNotEmpty);
+    expect(savedDraft.candidates, isNotEmpty);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(seconds: 2));
+    expect(tester.takeException(), isNull);
+  });
 }
 
 Future<void> _openWorkspaceMenu(WidgetTester tester) async {
@@ -1362,8 +1722,19 @@ const _sourceImagePath = 'assets/style_presets/style_001.jpg';
 Future<void> _loadWorkspaceImage(
   WidgetTester tester,
   _InpaintGenerationFake vm,
+) async =>
+    _loadWorkspaceImageFromPath(
+      tester,
+      vm,
+      File(_sourceImagePath).absolute.path,
+    );
+
+Future<void> _loadWorkspaceImageFromPath(
+  WidgetTester tester,
+  _InpaintGenerationFake vm,
+  String path,
 ) async {
-  vm.setSourceImagePath(File(_sourceImagePath).absolute.path);
+  vm.setSourceImagePath(path);
   for (var attempt = 0; attempt < 30; attempt++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 100)),
@@ -1557,6 +1928,35 @@ class _SuccessfulGenerationRepository implements GenerationRepository {
 }
 
 class _UnusedHistoryRepository implements HistoryRepository {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _RecordingHistoryRepository implements HistoryRepository {
+  final List<GenerationTask> savedTasks = [];
+  int _nextId = 1;
+
+  @override
+  Future<GenerationTask> saveTask(GenerationTask task) async {
+    final stored = task.copyWith(id: _nextId++);
+    savedTasks.add(stored);
+    return stored;
+  }
+
+  @override
+  Future<List<GenerationTask>> getHistory({
+    int page = 0,
+    int pageSize = 20,
+  }) async {
+    final sorted = savedTasks.reversed.toList(growable: false);
+    final start = page * pageSize;
+    if (start >= sorted.length) return const [];
+    return sorted.skip(start).take(pageSize).toList(growable: false);
+  }
+
+  @override
+  Future<List<GenerationTask>> getFavorites() async => const [];
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

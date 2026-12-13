@@ -16,7 +16,6 @@ import 'package:nai_huishi/domain/usecases/manage_settings.dart';
 import 'package:nai_huishi/domain/usecases/save_image.dart';
 
 class DirectorToolsViewModel extends ChangeNotifier {
-  final NovelAiApiService _api;
   final OfficialNovelAiApiService _officialApi;
   final OfficialNovelAiTokenStore _officialTokenStore;
   final ManageSettingsUseCase _settings;
@@ -24,7 +23,7 @@ class DirectorToolsViewModel extends ChangeNotifier {
   final AppUpdateInstallGuard? _updateGuard;
 
   DirectorToolsViewModel(
-    this._api,
+    NovelAiApiService _,
     this._officialApi,
     this._officialTokenStore,
     this._settings,
@@ -35,15 +34,13 @@ class DirectorToolsViewModel extends ChangeNotifier {
   String? inputPath;
   String? outputPath;
   DirectorToolType selectedTool = DirectorToolType.declutter;
-  DirectorChannel selectedChannel = DirectorChannel.gateway7877;
+  DirectorChannel selectedChannel = DirectorChannel.official;
   String prompt = '';
   int defry = 5;
   bool isProcessing = false;
   bool isLoading = false;
   String? selectedModel;
   String? errorMessage;
-  ApiEndpoint? _endpoint7877;
-  ApiEndpoint? _endpointIkun;
   ApiEndpoint? _endpointOfficial;
   bool _disposed = false;
 
@@ -57,22 +54,11 @@ class DirectorToolsViewModel extends ChangeNotifier {
     super.dispose();
   }
 
-  String get channelName => switch (selectedChannel) {
-        DirectorChannel.gateway7877 => '7877',
-        DirectorChannel.ikun => 'ikun',
-        DirectorChannel.official =>
-          NovelAiConnection.isCustomBaseUrl(_endpointOfficial?.baseUrl ?? '')
-              ? 'NovelAI 自定义渠道'
-              : 'NovelAI 官方',
-      };
+  String get channelName =>
+      _endpointOfficial?.effectiveActiveOfficialProfile.displayName ??
+      'NovelAI 官方';
 
-  bool get _usesOfficial => selectedChannel == DirectorChannel.official;
-
-  ApiEndpoint? get _endpoint => switch (selectedChannel) {
-        DirectorChannel.gateway7877 => _endpoint7877,
-        DirectorChannel.ikun => _endpointIkun,
-        DirectorChannel.official => _endpointOfficial,
-      };
+  ApiEndpoint? get _endpoint => _endpointOfficial;
 
   Future<void> load() async {
     isLoading = true;
@@ -80,26 +66,12 @@ class DirectorToolsViewModel extends ChangeNotifier {
     _notify();
     try {
       final endpoints = await _settings.getEndpoints(ImageProviderType.novelAi);
-      _endpoint7877 = endpoints
-          .where((endpoint) =>
-              endpoint.id == AppConstants.novelAiChatCompletionsEndpointId)
-          .firstOrNull;
-      _endpointIkun = endpoints
-          .where((endpoint) =>
-              endpoint.id == AppConstants.novelAiImageGenerationsEndpointId)
-          .firstOrNull;
       _endpointOfficial = endpoints
-          .where((endpoint) =>
-              endpoint.id == AppConstants.novelAiOfficialEndpointId)
-          .firstOrNull;
-
-      final activeId =
-          await _settings.getActiveEndpointId(ImageProviderType.novelAi);
-      selectedChannel = activeId == AppConstants.novelAiOfficialEndpointId
-          ? DirectorChannel.official
-          : activeId == AppConstants.novelAiImageGenerationsEndpointId
-              ? DirectorChannel.ikun
-              : DirectorChannel.gateway7877;
+              .where((endpoint) =>
+                  endpoint.id == AppConstants.novelAiOfficialEndpointId)
+              .firstOrNull ??
+          endpoints.firstOrNull;
+      selectedChannel = DirectorChannel.official;
       selectedModel = await _settings.getActiveModel(ImageProviderType.novelAi);
       _validateChannel();
     } catch (e) {
@@ -112,13 +84,8 @@ class DirectorToolsViewModel extends ChangeNotifier {
   }
 
   void _validateChannel() {
-    final endpoint = _endpoint;
-    if (endpoint == null ||
-        (!_usesOfficial && endpoint.baseUrl.trim().isEmpty)) {
-      errorMessage = '请先在 API 配置中配置 $channelName 渠道';
-    } else if (!_usesOfficial &&
-        (selectedModel == null || selectedModel!.trim().isEmpty)) {
-      errorMessage = '请先在生成页选择 NovelAI 模型';
+    if (_endpoint == null) {
+      errorMessage = '请先在 API 配置中配置 NovelAI 渠道';
     } else {
       errorMessage = null;
     }
@@ -126,7 +93,7 @@ class DirectorToolsViewModel extends ChangeNotifier {
 
   Future<void> selectChannel(DirectorChannel channel) async {
     if (isProcessing || isLoading || channel == selectedChannel) return;
-    selectedChannel = channel;
+    selectedChannel = DirectorChannel.official;
     outputPath = null;
     _validateChannel();
     _notify();
@@ -178,9 +145,8 @@ class DirectorToolsViewModel extends ChangeNotifier {
       return false;
     }
     final endpoint = _endpoint;
-    if (endpoint == null ||
-        (!_usesOfficial && endpoint.baseUrl.trim().isEmpty)) {
-      errorMessage = '请先在 API 配置中配置 $channelName 渠道';
+    if (endpoint == null) {
+      errorMessage = '请先在 API 配置中配置 NovelAI 渠道';
       _notify();
       return false;
     }
@@ -190,39 +156,17 @@ class DirectorToolsViewModel extends ChangeNotifier {
     try {
       // The generation page owns the model; channel changes never overwrite it.
       selectedModel = await _settings.getActiveModel(ImageProviderType.novelAi);
-      final model = selectedModel;
-      if (!_usesOfficial && (model == null || model.trim().isEmpty)) {
-        errorMessage = '请先在生成页选择 NovelAI 模型';
-        return false;
-      }
       if (_disposed) return false;
-      final bytes = _usesOfficial
-          ? await _officialApi.forBaseUrl(endpoint.baseUrl).augmentImage(
-                imagePath: source,
-                tool: selectedTool,
-                token: await _requireOfficialToken(),
-                prompt: selectedTool.usesPrompt ? prompt : null,
-                defry: selectedTool.usesDefry ? defry : null,
-              )
-          : selectedChannel == DirectorChannel.gateway7877
-              ? await _api.processDirectorImage(
-                  imagePath: source,
-                  operation: selectedTool.operation,
-                  model: model!,
-                  apiKey: endpoint.apiKey,
-                  baseUrl: endpoint.baseUrl,
-                  prompt: selectedTool.usesPrompt ? prompt : null,
-                  defry: selectedTool.usesDefry ? defry : null,
-                )
-              : await _api.processDirectorImageIkun(
-                  imagePath: source,
-                  operation: selectedTool.operation,
-                  model: model!,
-                  apiKey: endpoint.apiKey,
-                  baseUrl: endpoint.baseUrl,
-                  prompt: selectedTool.usesPrompt ? prompt : null,
-                  defry: selectedTool.usesDefry ? defry : null,
-                );
+      final activeProfile = endpoint.effectiveActiveOfficialProfile;
+      final bytes = await _officialApi
+          .forBaseUrl(activeProfile.normalizedBaseUrl)
+          .augmentImage(
+            imagePath: source,
+            tool: selectedTool,
+            token: await _requireOfficialToken(),
+            prompt: selectedTool.usesPrompt ? prompt : null,
+            defry: selectedTool.usesDefry ? defry : null,
+          );
       outputPath = await ImageUtils.saveBase64Image(
         base64Encode(bytes),
         ImageUtils.generateFilename(),
@@ -238,8 +182,9 @@ class DirectorToolsViewModel extends ChangeNotifier {
   }
 
   Future<String> _requireOfficialToken() async {
-    final baseUrl = _endpointOfficial?.baseUrl ?? '';
-    final token = await _officialTokenStore.readForBaseUrl(baseUrl);
+    final profile = _endpointOfficial?.effectiveActiveOfficialProfile;
+    final baseUrl = profile?.normalizedBaseUrl ?? '';
+    final token = await _officialTokenStore.readForProfile(profile?.id, baseUrl);
     if (token == null || token.trim().isEmpty) {
       throw AppException(
           message: NovelAiConnection.isCustomBaseUrl(baseUrl)

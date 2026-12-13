@@ -115,8 +115,9 @@ Finder _bubble(int id) => find.byWidgetPredicate(
     (widget) => widget is ChatMessageBubble && widget.message.id == id);
 final _back = find.byKey(const ValueKey('chat-scroll-to-bottom'));
 final _unread = find.byKey(const ValueKey('chat-unread-count'));
-ScrollController _scroll(WidgetTester tester) =>
-    tester.widget<ListView>(find.byType(ListView).first).controller!;
+ScrollController _scroll(WidgetTester tester) => tester
+    .widget<CustomScrollView>(find.byType(CustomScrollView).first)
+    .controller!;
 
 Future<void> _settle(WidgetTester tester) async {
   await tester.pumpAndSettle(const Duration(milliseconds: 16),
@@ -265,7 +266,7 @@ void main() {
       (tester) async {
     final vm = _ChatVm(List.generate(20, _message));
     await pump(tester, vm);
-    await tester.drag(find.byType(ListView), const Offset(0, 45));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 45));
     await _settle(tester);
     expect(_scroll(tester).position.extentAfter, greaterThan(0.5));
     expect(_scroll(tester).position.extentAfter, lessThan(80));
@@ -283,7 +284,7 @@ void main() {
       (tester) async {
     final vm = _ChatVm(List.generate(25, _message));
     await pump(tester, vm);
-    await tester.drag(find.byType(ListView), const Offset(0, 240));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 240));
     await _settle(tester);
     vm.publish([...vm.items, _message(25)]);
     await _settle(tester);
@@ -390,7 +391,7 @@ void main() {
       (tester) async {
     final vm = _ChatVm(List.generate(20, _message));
     await pump(tester, vm);
-    await tester.drag(find.byType(ListView), const Offset(0, 240));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 240));
     await _settle(tester);
     vm.publish([...vm.items, _message(20)]);
     await _settle(tester);
@@ -423,12 +424,12 @@ void main() {
       (tester) async {
     final vm = _ChatVm(List.generate(25, _message));
     await pump(tester, vm);
-    await tester.drag(find.byType(ListView), const Offset(0, 500));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 500));
     await _settle(tester);
     await tester.tap(_back);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 32));
-    await tester.drag(find.byType(ListView), const Offset(0, 80));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 80));
     await _settle(tester);
     final readingOffset = _scroll(tester).offset;
     vm.publish([...vm.items, _message(25)]);
@@ -445,7 +446,7 @@ void main() {
         _host(vm, insets: const EdgeInsets.only(top: 80, bottom: 170)));
     await _settle(tester);
     expect(_scroll(tester).position.extentAfter, lessThan(1));
-    await tester.drag(find.byType(ListView), const Offset(0, 240));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 240));
     await _settle(tester);
     final readingOffset = _scroll(tester).offset;
     await tester.pumpWidget(
@@ -497,12 +498,19 @@ void main() {
   testWidgets('large history lazily releases offscreen bubble caches',
       (tester) async {
     final vm = _ChatVm(List.generate(1000, _message));
+    var builds = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, builtOnce) {
+      if (element.widget is ChatMessageBubble) builds++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
     await pump(tester, vm);
+    expect(builds, lessThan(25));
     final lastState = tester.state(_bubble(999));
     expect(find.byType(ChatMessageBubble).evaluate().length, lessThan(25));
-    await tester.drag(find.byType(ListView), const Offset(0, 240));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 240));
     await _settle(tester);
-    _scroll(tester).jumpTo(0);
+    _scroll(tester).jumpTo(_scroll(tester).position.minScrollExtent);
     await _settle(tester);
     expect(lastState.mounted, isFalse);
     expect(_bubble(0), findsOneWidget);

@@ -388,13 +388,27 @@ class ImageUtils {
     return aligned;
   }
 
+  static Future<List<String>> readBase64Images(List<String> paths) async {
+    if (paths.isEmpty) return const [];
+    return compute(_encodeImages, paths);
+  }
+
+  static Future<List<String>> _encodeImages(List<String> paths) async => [
+        for (final path in paths) base64Encode(await File(path).readAsBytes()),
+      ];
+
+  static Future<typed_data.Uint8List> decodeBase64Image(String data) async {
+    if (data.length < 64 * 1024) return base64Decode(data);
+    return compute(base64Decode, data);
+  }
+
   /// 保存 base64 图片到本地
   static Future<String> saveBase64Image(
       String base64Data, String filename) async {
     final dir = await getImageDirectory();
     final filePath = p.join(dir.path, filename);
     final file = File(filePath);
-    final bytes = base64Decode(base64Data);
+    final bytes = await decodeBase64Image(base64Data);
     await file.writeAsBytes(bytes);
     return filePath;
   }

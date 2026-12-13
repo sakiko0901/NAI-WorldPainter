@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
@@ -63,14 +64,19 @@ class _VibeEncodingLibraryPageState extends State<VibeEncodingLibraryPage>
   bool _gridRevealed = false;
   bool _busy = false;
   _VibeSort _sort = _VibeSort.newest;
+  List<VibeEncoding>? _catalog;
+  _VibeSort? _catalogSort;
+  List<VibeEncoding> _ordered = const [];
+  String? _lastQuery;
+  List<VibeEncoding> _matches = const [];
 
   @override
   void initState() {
     super.initState();
     _vm = widget.viewModel ?? sl<VibeEncodingViewModel>();
-    _vm.addListener(_onChanged);
     _headerEntranceController.forward();
     unawaited(_vm.load());
+    _vm.addListener(_onChanged);
   }
 
   @override
@@ -115,7 +121,7 @@ class _VibeEncodingLibraryPageState extends State<VibeEncodingLibraryPage>
   }
 
   void _updateScrollOffset(double pixels) {
-    final next = pixels.clamp(0.0, 200.0);
+    final next = pixels.clamp(0.0, ProgressiveTopBlur.fullBlurOffset);
     if (_scrollOffset.value == next) return;
     if (SchedulerBinding.instance.schedulerPhase ==
         SchedulerPhase.persistentCallbacks) {
@@ -141,27 +147,39 @@ class _VibeEncodingLibraryPageState extends State<VibeEncodingLibraryPage>
   }
 
   List<VibeEncoding> _visibleEncodings() {
+    if (!identical(_catalog, _vm.encodings) || _catalogSort != _sort) {
+      _catalog = _vm.encodings;
+      _catalogSort = _sort;
+      _lastQuery = null;
+      _ordered = _vm.encodings;
+      if (_sort == _VibeSort.title) {
+        _ordered = List.of(_ordered)
+          ..sort((a, b) =>
+              a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      } else {
+        // SQLite already returns newest first. Only sort unsorted sources.
+        for (var i = 1; i < _ordered.length; i++) {
+          if (_ordered[i].updatedAt.isAfter(_ordered[i - 1].updatedAt)) {
+            _ordered = List.of(_ordered)
+              ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+            break;
+          }
+        }
+      }
+    }
     final keyword = _searchController.text.trim().toLowerCase();
-    final filtered = _vm.encodings.where((encoding) {
-      if (keyword.isEmpty) return true;
+    if (_lastQuery == keyword) return _matches;
+    _lastQuery = keyword;
+    if (keyword.isEmpty) return _matches = _ordered;
+    final terms = keyword.split(RegExp(r'\s+'));
+    return _matches = _ordered.where((encoding) {
       final model = encoding.encodedModel ?? '';
       final badge = _shortModelBadge(encoding.encodedModel);
       final haystack =
           '${encoding.title} $model $badge ${_fullModelLabel(encoding.encodedModel)}'
               .toLowerCase();
-      return keyword.split(RegExp(r'\s+')).every(haystack.contains);
+      return terms.every(haystack.contains);
     }).toList(growable: false);
-
-    final sorted = List<VibeEncoding>.of(filtered);
-    switch (_sort) {
-      case _VibeSort.newest:
-        sorted.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-      case _VibeSort.title:
-        sorted.sort(
-          (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
-        );
-    }
-    return sorted;
   }
 
   Future<void> _rename(
@@ -254,7 +272,7 @@ class _VibeEncodingLibraryPageState extends State<VibeEncodingLibraryPage>
     try {
       final full = await sl<ManageVibeEncodingsUseCase>().getById(encoding.id!);
       if (full == null) throw StateError('编码已不存在');
-      final bytes = await VibeFileCodec.encode(full);
+      final bytes = await compute(VibeFileCodec.encode, full);
       final name =
           '${encoding.title.replaceAll(RegExp(r'[<>:"/\\|?*]'), '_')}.naiv4vibe';
       if (share) {
@@ -301,8 +319,9 @@ class _VibeEncodingLibraryPageState extends State<VibeEncodingLibraryPage>
       if (file.size > 100 * 1024 * 1024) {
         throw const FormatException('文件过大，最多 100 MB');
       }
-      final bytes = file.bytes ?? await File(file.path!).readAsBytes();
-      final entries = VibeFileCodec.decode(bytes);
+      final entries = file.bytes != null
+          ? await compute(VibeFileCodec.decode, file.bytes!)
+          : await compute(VibeFileCodec.decodeFile, file.path!);
       temporary =
           await (await getTemporaryDirectory()).createTemp('vibe_import_');
       for (var i = 0; i < entries.length; i++) {
@@ -1021,9 +1040,9 @@ class _VibeEncodingCardState extends State<_VibeEncodingCard> {
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(20),
-              child: BackdropFilter.grouped(
-                enabled: blurEnabled,
-                filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+              // The library background is a solid colour or a soft gradient.
+              // Keep its glass tint without filtering it again for each tile.
+              child: RepaintBoundary(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
@@ -1316,6 +1335,8 @@ class _VibeFramedThumbnail extends StatelessWidget {
       builder: (context, constraints) {
         final w = (constraints.maxWidth * 0.84).clamp(64.0, 148.0);
         final h = (constraints.maxHeight * 0.90).clamp(64.0, 148.0);
+        final dpr = MediaQuery.devicePixelRatioOf(context);
+        final decodeSize = ((w > h ? w : h) * dpr * 1.25).ceil().clamp(96, 512);
 
         final backMatrix = Matrix4.identity()
           ..translateByDouble(fanned ? 9.0 : 6.0, fanned ? -3.0 : -1.0, 0, 1)
@@ -1373,10 +1394,11 @@ class _VibeFramedThumbnail extends StatelessWidget {
                       children: [
                         ColoredBox(color: glass.field),
                         Image(
-                          image: ResizeImage.resizeIfNeeded(
-                            480,
-                            null,
+                          image: ResizeImage(
                             FileImage(File(thumbnailPath)),
+                            width: decodeSize,
+                            height: decodeSize,
+                            policy: ResizeImagePolicy.fit,
                           ),
                           fit: BoxFit.cover,
                           alignment: Alignment.topCenter,
@@ -1773,12 +1795,7 @@ class _VibeDetailWindow extends StatefulWidget {
 
 class _VibeDetailWindowState extends State<_VibeDetailWindow>
     with TickerProviderStateMixin {
-  double _dragOffset = 0;
-  late final AnimationController _snapController = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 220),
-  );
-  Animation<double>? _snapAnimation;
+  late final _dragOffset = AnimationController.unbounded(vsync: this);
 
   late final AnimationController _entranceController = AnimationController(
     vsync: this,
@@ -1793,31 +1810,31 @@ class _VibeDetailWindowState extends State<_VibeDetailWindow>
 
   @override
   void dispose() {
-    _snapController.dispose();
+    _dragOffset.dispose();
     _entranceController.dispose();
     super.dispose();
   }
 
   void _handleDragUpdate(DragUpdateDetails details) {
-    final next = _dragOffset + details.delta.dy;
-    setState(() {
-      _dragOffset = next < 0 ? next * 0.18 : next;
-    });
+    final next = _dragOffset.value + details.delta.dy;
+    _dragOffset.value = next < 0 ? next * 0.18 : next;
   }
 
   void _handleDragEnd(DragEndDetails details) {
     final velocity = details.primaryVelocity ?? 0;
-    if (_dragOffset > 88 || velocity > 520) {
+    if (_dragOffset.value > 88 || velocity > 520) {
       Navigator.of(context).maybePop();
       return;
     }
-    final begin = _dragOffset;
-    _snapAnimation = Tween<double>(begin: begin, end: 0).animate(
-      CurvedAnimation(parent: _snapController, curve: Curves.easeOutCubic),
-    )..addListener(() {
-        if (mounted) setState(() => _dragOffset = _snapAnimation!.value);
-      });
-    _snapController.forward(from: 0);
+    _snapBack();
+  }
+
+  void _snapBack() {
+    _dragOffset.animateTo(0,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic);
   }
 
   VibeEncoding _resolveCurrent() {
@@ -1844,8 +1861,6 @@ class _VibeDetailWindowState extends State<_VibeDetailWindow>
         final blurWindow = glass.blurEnabled && !highContrast;
         final reduceMotion = MediaQuery.disableAnimationsOf(context);
         final mediaSize = MediaQuery.sizeOf(context);
-        final dragScale =
-            (1.0 - (_dragOffset.clamp(0.0, 260.0) / 1400.0)).clamp(0.92, 1.0);
 
         final windowBg = isCoffeePaper
             ? colors.surface.withValues(alpha: glass.blurEnabled ? 0.94 : 1.0)
@@ -1861,10 +1876,17 @@ class _VibeDetailWindowState extends State<_VibeDetailWindow>
 
         return SafeArea(
           child: Center(
-            child: Transform.translate(
-              offset: Offset(0, _dragOffset),
-              child: Transform.scale(
-                scale: dragScale,
+            child: AnimatedBuilder(
+              animation: _dragOffset,
+              builder: (context, child) {
+                final dy = _dragOffset.value;
+                final scale = (1 - dy / 1400).clamp(0.92, 1.0);
+                return Transform.translate(
+                  offset: Offset(0, dy),
+                  child: Transform.scale(scale: scale, child: child),
+                );
+              },
+              child: RepaintBoundary(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
                     maxWidth: targetWidth,
@@ -1914,6 +1936,7 @@ class _VibeDetailWindowState extends State<_VibeDetailWindow>
                                 behavior: HitTestBehavior.translucent,
                                 onVerticalDragUpdate: _handleDragUpdate,
                                 onVerticalDragEnd: _handleDragEnd,
+                                onVerticalDragCancel: _snapBack,
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [

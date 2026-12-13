@@ -148,4 +148,42 @@ void main() {
     expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
     print('Fuzzy catalog batch: ${watch.elapsedMilliseconds} ms');
   });
+
+  test('batch exact translation lookup resolves canonical tags and aliases',
+      () async {
+    final alias = (await db.rawQuery('''
+      SELECT s.term, t.translation FROM terms s JOIN tags t ON t.id = s.tag_id
+      WHERE s.kind = 1 AND t.translation <> ''
+      ORDER BY t.post_count DESC LIMIT 1
+    ''')).single;
+
+    final hits = await catalog.lookupExactTranslations([
+      'blue hair',
+      '1girl',
+      alias['term'] as String,
+      'nonexistent_tag_xyz_12345',
+    ]);
+
+    expect(hits['blue_hair'], isNotEmpty);
+    expect(hits['1girl'], isNotEmpty);
+    expect(hits[alias['term'] as String], isNotEmpty);
+    expect(hits.containsKey('nonexistent_tag_xyz_12345'), isFalse);
+  });
+
+  test('exact Chinese-to-English lookup avoids substring false positives',
+      () async {
+    final hits = await catalog.lookupExactChineseToEnglish([
+      '蓝发',
+      '全身',
+      '白丝',
+      '黑长直',
+      '夕阳',
+    ]);
+
+    expect(hits['蓝发'], 'blue hair');
+    expect(hits['全身'], 'full body');
+    expect(hits['白丝'], 'white pantyhose');
+    expect(hits.containsKey('黑长直'), isFalse);
+    expect(hits.containsKey('夕阳'), isFalse);
+  });
 }

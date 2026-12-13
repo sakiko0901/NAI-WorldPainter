@@ -5,10 +5,12 @@ import 'package:flutter/services.dart';
 import 'package:nai_huishi/core/di/injection.dart';
 import 'package:nai_huishi/core/services/app_update_install_guard.dart';
 import 'package:nai_huishi/core/services/app_update_service.dart';
+import 'package:nai_huishi/core/services/prompt_inline_translation_service.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
 import 'package:nai_huishi/presentation/navigation/app_update_navigation_observer.dart';
 import 'package:nai_huishi/presentation/pages/home_page.dart';
 import 'package:nai_huishi/presentation/widgets/app_update_prompt_host.dart';
+import 'package:nai_huishi/presentation/widgets/emphasis_controller.dart';
 import 'package:nai_huishi/presentation/widgets/slow_selection_scroll.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -40,6 +42,23 @@ class _NaiHuishiAppState extends State<NaiHuishiApp> {
         if (mounted) unawaited(sl<AppUpdateService>().initialize());
       });
     }
+    final inlineTranslation = PromptInlineTranslationService.instance;
+    if (inlineTranslation.hasPersistedEmphasisHighlight) {
+      EmphasisController.enabled.value =
+          inlineTranslation.emphasisHighlightEnabled;
+    }
+    inlineTranslation.addListener(_syncEmphasisHighlightFromService);
+    unawaited(inlineTranslation.initialize());
+  }
+
+  void _syncEmphasisHighlightFromService() {
+    final inlineTranslation = PromptInlineTranslationService.instance;
+    if (inlineTranslation.hasPersistedEmphasisHighlight &&
+        EmphasisController.enabled.value !=
+            inlineTranslation.emphasisHighlightEnabled) {
+      EmphasisController.enabled.value =
+          inlineTranslation.emphasisHighlightEnabled;
+    }
   }
 
   Future<void> _loadAppearance() async {
@@ -68,6 +87,8 @@ class _NaiHuishiAppState extends State<NaiHuishiApp> {
 
   @override
   void dispose() {
+    PromptInlineTranslationService.instance
+        .removeListener(_syncEmphasisHighlightFromService);
     _updateNavigationObserver.dispose();
     super.dispose();
   }

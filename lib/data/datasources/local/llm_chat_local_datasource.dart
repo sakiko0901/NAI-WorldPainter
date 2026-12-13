@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:sqflite/sqflite.dart';
 import 'package:nai_huishi/core/utils/image_utils.dart';
 import 'package:nai_huishi/domain/agents/agent_event.dart';
@@ -190,6 +191,17 @@ class LlmChatLocalDatasource {
     }
   }
 
+  Future<bool> hasSingleMessage(String sessionId) async {
+    final rows = await _db.query(
+      'llm_messages',
+      columns: ['id'],
+      where: 'session_id = ?',
+      whereArgs: [sessionId],
+      limit: 2,
+    );
+    return rows.length == 1;
+  }
+
   Future<List<LlmMessage>> listMessages(String sessionId) async {
     final rows = await _db.query(
       'llm_messages',
@@ -197,8 +209,17 @@ class LlmChatLocalDatasource {
       whereArgs: [sessionId],
       orderBy: 'created_at ASC, id ASC',
     );
-    return rows.map(_messageFromRow).toList();
+    // Tool transcripts and interactions require JSON deserialization.
+    if (rows.length >= 64 ||
+        rows.any((row) =>
+            ((row['tool_calls'] as String?)?.length ?? 0) >= 64 * 1024)) {
+      return compute(_decodeMessages, rows);
+    }
+    return _decodeMessages(rows);
   }
+
+  static List<LlmMessage> _decodeMessages(List<Map<String, Object?>> rows) =>
+      rows.map(_messageFromRow).toList();
 
   Map<String, Object?> _messageContent(LlmMessage message) {
     final toolCallsJson = message.toolCallsJson ??
@@ -368,8 +389,10 @@ class LlmChatLocalDatasource {
     );
   }
 
-  LlmMessage _messageFromRow(Map<String, Object?> row) {
+  static LlmMessage _messageFromRow(Map<String, Object?> row) {
     final toolCallsJson = row['tool_calls'] as String?;
+    final imagePaths =
+        LlmMessage.decodeImagePaths(row['image_path'] as String?);
     final interaction = LlmInteraction.fromJsonString(
       row['interaction_json'] as String?,
     );
@@ -378,9 +401,8 @@ class LlmChatLocalDatasource {
       sessionId: row['session_id'] as String,
       role: LlmMessage.roleFromString(row['role'] as String),
       content: row['content'] as String,
-      imagePath:
-          LlmMessage.decodeImagePaths(row['image_path'] as String?).firstOrNull,
-      imagePaths: LlmMessage.decodeImagePaths(row['image_path'] as String?),
+      imagePath: imagePaths.firstOrNull,
+      imagePaths: imagePaths,
       toolCallsJson: toolCallsJson,
       agentTimeline: AgentEvent.fromJsonList(toolCallsJson),
       interaction: interaction,

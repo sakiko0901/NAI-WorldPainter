@@ -4,6 +4,14 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:nai_huishi/domain/entities/vibe_encoding.dart';
 
+typedef VibeFileEntry = ({
+  String title,
+  String model,
+  String encoding,
+  double information,
+  Uint8List? thumbnail,
+});
+
 /// NovelAI's portable encoding envelope. Never includes the source image.
 class VibeFileCodec {
   static const models = {
@@ -54,25 +62,15 @@ class VibeFileCodec {
     return Uint8List.fromList(utf8.encode(jsonEncode(data)));
   }
 
-  static List<
-      ({
-        String title,
-        String model,
-        String encoding,
-        double information,
-        Uint8List? thumbnail
-      })> decode(Uint8List bytes) {
+  static Future<List<VibeFileEntry>> decodeFile(String path) async =>
+      decode(await File(path).readAsBytes());
+
+  static List<VibeFileEntry> decode(Uint8List bytes) {
     final data = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
     if (data['identifier'] != 'novelai-vibe-transfer' || data['version'] != 1) {
       throw const FormatException('不是支持的 .naiv4vibe 文件');
     }
-    final result = <({
-      String title,
-      String model,
-      String encoding,
-      double information,
-      Uint8List? thumbnail
-    })>[];
+    final result = <VibeFileEntry>[];
     final encodings = data['encodings'] as Map<String, dynamic>;
     Uint8List? thumbnail;
     final preview = data['thumbnail'];

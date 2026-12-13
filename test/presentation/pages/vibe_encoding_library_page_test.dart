@@ -89,6 +89,31 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
   }
 
+  testWidgets('entrance retains Vibe card, thumbnail and search field state',
+      (tester) async {
+    usePhoneViewport(tester);
+    repo.items.addAll(sampleEntries());
+    await tester.pumpWidget(MaterialApp(
+      theme: buildNaiHuishiAppearanceTheme(AppearanceMode.dark),
+      home: VibeEncodingLibraryPage(viewModel: vm),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final card = find.byKey(const ValueKey('vibe-card-1'));
+    final thumb = find.descendant(of: card, matching: find.byType(Image));
+    final search = find.byKey(const ValueKey('vibe-library-search'));
+    final initialCard = tester.state(card);
+    final initialThumb = tester.state(thumb);
+    final initialSearch = tester.state(search);
+    expect(find.byType(ShaderMask), findsNothing);
+    expect(find.descendant(of: card, matching: find.byType(BackdropFilter)),
+        findsNothing);
+    await tester.pumpAndSettle();
+    expect(tester.state(card), same(initialCard));
+    expect(tester.state(thumb), same(initialThumb));
+    expect(tester.state(search), same(initialSearch));
+  });
+
   testWidgets('renders glass-shadow Vibe encoding cards, searches, and sorts',
       (tester) async {
     usePhoneViewport(tester);
@@ -193,6 +218,15 @@ void main() {
 
     final window = find.byKey(const ValueKey('vibe-detail-window-1'));
     expect(window, findsOneWidget);
+    final origin = tester.getTopLeft(window);
+    final panel = tester.widget<Material>(window);
+    for (var i = 0; i < 2; i++) {
+      await tester.timedDragFrom(origin + const Offset(100, 24),
+          const Offset(0, 48), const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(window), origin);
+      expect(tester.widget<Material>(window), same(panel));
+    }
     expect(
       find.descendant(of: window, matching: find.text('信息提取 0.85')),
       findsOneWidget,

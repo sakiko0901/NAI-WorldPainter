@@ -4,6 +4,27 @@ import 'package:nai_huishi/presentation/app_theme.dart';
 import 'package:nai_huishi/presentation/widgets/llm_chat/chat_markdown_text.dart';
 
 void main() {
+  testWidgets('streaming a new line retains completed Markdown blocks',
+      (tester) async {
+    Widget host(String tail) => MaterialApp(
+          theme: buildNaiHuishiAppearanceTheme(AppearanceMode.dark),
+          home: Scaffold(
+            body: ChatMarkdownText(
+              text: '## Title\n\n- **first**\n- $tail',
+              baseStyle: const TextStyle(fontSize: 15),
+            ),
+          ),
+        );
+    await tester.pumpWidget(host('se'));
+    final paragraphs = find.byType(SelectableText);
+    final heading = tester.widget<SelectableText>(paragraphs.at(0));
+    final first = tester.widget<SelectableText>(paragraphs.at(1));
+    await tester.pumpWidget(host('second'));
+    expect(find.text('second'), findsOneWidget);
+    expect(tester.widget<SelectableText>(paragraphs.at(0)), same(heading));
+    expect(tester.widget<SelectableText>(paragraphs.at(1)), same(first));
+  });
+
   testWidgets(
       'renders bold, hanging bullets, and Danbooru inline code pills cleanly',
       (tester) async {

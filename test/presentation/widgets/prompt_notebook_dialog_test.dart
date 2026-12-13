@@ -57,7 +57,11 @@ void main() {
     final notebook = find.byKey(const ValueKey('positive-prompt-notebook'));
     final copy = find.byKey(const ValueKey('positive-prompt-copy'));
     final expand = find.byKey(const ValueKey('positive-prompt-expand'));
-    await tester.ensureVisible(notebook);
+    // Keep the actions clear of the floating toolbar and generation button.
+    await Scrollable.ensureVisible(tester.element(notebook), alignment: 0.5);
+    await tester.pumpAndSettle();
+    expect(copy.hitTestable(), findsOneWidget);
+    expect(notebook.hitTestable(), findsOneWidget);
     expect(tester.getCenter(notebook).dx, lessThan(tester.getCenter(copy).dx));
     expect(tester.getCenter(copy).dx, lessThan(tester.getCenter(expand).dx));
     expect(tester.getCenter(notebook).dy, tester.getCenter(expand).dy);

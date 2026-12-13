@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:nai_huishi/presentation/widgets/prompt_tag_field.dart';
 import 'package:nai_huishi/presentation/widgets/batch_generation_control.dart';
 import 'package:nai_huishi/presentation/widgets/inpaint_brush_sheet.dart';
@@ -11,17 +13,25 @@ import 'package:flutter/material.dart';
 import 'package:nai_huishi/presentation/widgets/frosted_surface.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
+import 'package:nai_huishi/core/constants/app_constants.dart';
 import 'package:nai_huishi/core/di/injection.dart';
 import 'package:nai_huishi/core/services/app_update_install_guard.dart';
+import 'package:nai_huishi/core/services/background_keepalive_service.dart';
+import 'package:nai_huishi/data/datasources/local/inpaint_workspace_draft_store.dart';
 import 'package:nai_huishi/domain/entities/generation_task.dart';
 import 'package:nai_huishi/domain/entities/inpaint_workspace.dart';
 import 'package:nai_huishi/domain/entities/inpaint_source_transparency.dart';
+import 'package:nai_huishi/domain/repositories/history_repository.dart';
 import 'package:nai_huishi/domain/services/inpaint_rasterizer.dart';
 import 'package:nai_huishi/core/queue/generation_queue.dart';
 import 'package:nai_huishi/core/utils/batch_delay_strategy.dart';
 import 'package:nai_huishi/domain/usecases/save_image.dart';
 import 'package:nai_huishi/core/utils/image_utils.dart';
 import 'package:nai_huishi/presentation/viewmodels/generation_viewmodel.dart';
+import 'package:nai_huishi/presentation/viewmodels/history_viewmodel.dart';
 import 'package:nai_huishi/presentation/widgets/floating_toast.dart';
 import 'package:nai_huishi/presentation/widgets/inpaint_canvas_painter.dart';
 import 'package:nai_huishi/presentation/widgets/inpaint_comparison.dart';
@@ -164,17 +174,6 @@ class _CandidateImages {
   final Uint8List layerPng;
   final Uint8List comparisonPng;
   const _CandidateImages(this.layerPng, this.comparisonPng);
-}
-
-class _ReviewCandidate {
-  final InpaintCandidate candidate;
-  final String layerPath;
-  final String comparisonPath;
-  final String beforePath;
-  final int width;
-  final int height;
-  const _ReviewCandidate(this.candidate, this.layerPath, this.comparisonPath,
-      this.beforePath, this.width, this.height);
 }
 
 _CandidateImages _maskLayerIsolate(_MaskLayerInput input) {
@@ -342,7 +341,8 @@ class InpaintWorkspaceCard extends StatefulWidget {
 class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
     with
         AutomaticKeepAliveClientMixin<InpaintWorkspaceCard>,
-        SingleTickerProviderStateMixin {
+        SingleTickerProviderStateMixin,
+        WidgetsBindingObserver {
   static const double _boxMinSize = 48;
   static const double _snapTolerancePx = 8;
 
@@ -350,6 +350,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
   late final GenerationViewModel _generation;
   late final GenerationQueue _queue;
   late final SaveImageUseCase _saveImage;
+  InpaintWorkspaceDraftStore? _draftStore;
   final CancellableDelay _batchDelay = CancellableDelay();
   final _promptController = TextEditingController();
   final _negativeController = TextEditingController();
@@ -360,6 +361,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
       BatchDelayStrategy.standard.nextDelay();
 
   String? _sourcePath;
+  String? _persistedSourcePath;
 
   /// 源图 RGBA PNG 字节（后台 isolate 复用），以及宽高。
   Uint8List? _sourcePngBytes;
@@ -370,13 +372,14 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
 
   /// 屏幕坐标下的选择框，宽高比固定为输出分辨率。
   InpaintBox? _box;
+  InpaintViewport? _pendingRestoredWorldBox;
   Size _stageSize = Size.zero;
 
   final List<InpaintStroke> _strokes = [];
   final List<List<InpaintStroke>> _undo = [];
   final List<List<InpaintStroke>> _redo = [];
   final List<InpaintResultLayer> _resultLayers = [];
-  final List<_ReviewCandidate> _candidates = [];
+  final List<InpaintReviewCandidate> _candidates = [];
   final _streamFrame = ValueNotifier<GenerationFrame?>(null);
   Uint8List? _streamMaskBytes;
   String? _selectedCandidateId;
@@ -416,6 +419,12 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
   bool _officialUpscaling = false;
   bool _addingLayer = false;
   int _layerSequence = 0;
+  Timer? _draftSaveTimer;
+  bool _draftDirty = false;
+  bool _restoringDraft = false;
+  int _historySaveRevision = 0;
+  int _savingHistoryCount = 0;
+  Future<void> _historySaveQueue = Future.value();
 
   /// 遮罩预览：后台生成，签名匹配才显示（防抖 + 防错位）。
   String? _maskPreviewSignature;
@@ -434,6 +443,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _menuController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 280),
@@ -445,11 +455,19 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
     _generation = sl<GenerationViewModel>();
     _queue = sl<GenerationQueue>();
     _saveImage = sl<SaveImageUseCase>();
+    _draftStore = sl.isRegistered<InpaintWorkspaceDraftStore>()
+        ? sl<InpaintWorkspaceDraftStore>()
+        : sl.isRegistered<SharedPreferences>()
+            ? InpaintWorkspaceDraftStore(sl<SharedPreferences>())
+            : null;
     if (sl.isRegistered<AppUpdateInstallGuard>()) {
       final guard = sl<AppUpdateInstallGuard>();
       guard.register(
           this,
-          () => _busy || _officialUpscaling || _addingLayer
+          () => _busy ||
+                  _officialUpscaling ||
+                  _addingLayer ||
+                  _savingHistoryCount > 0
               ? '局部重绘工作区仍在处理图片'
               : null);
       guard.registerUnsaved(
@@ -475,7 +493,9 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
     _colorCorrect = _generation.colorCorrect;
     final initial = _generation.sourceImagePath;
     if (initial != null && File(initial).existsSync()) {
-      _loadImage(initial, resetSession: false);
+      unawaited(_loadImage(initial, resetSession: false));
+    } else {
+      unawaited(_restoreDraftIfAvailable());
     }
   }
 
@@ -524,7 +544,36 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      unawaited(_persistDraftNow());
+    }
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _maskPreviewScheduler.suspend();
+      _maskPreviewScheduler.invalidate();
+      _maskPreviewSignature = null;
+      _maskPreviewBytes = null;
+      PaintingBinding.instance.imageCache.clear();
+    } else if (state == AppLifecycleState.resumed &&
+        mounted &&
+        _showMask &&
+        !_busy &&
+        !_reviewOpen) {
+      setState(() {});
+    }
+  }
+
+  @override
   void dispose() {
+    if (_draftDirty && !_restoringDraft && _sourcePath != null) {
+      unawaited(_persistDraftNow());
+    }
+    _draftSaveTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _batchDelay.cancel();
     if (sl.isRegistered<AppUpdateInstallGuard>()) {
       sl<AppUpdateInstallGuard>().unregister(this);
@@ -545,17 +594,157 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
     super.dispose();
   }
 
+  InpaintViewport? get _currentWorldBox {
+    final box = _box;
+    if (box != null && _transform.scale > 0) {
+      return InpaintViewport(
+        x: (box.x - _transform.offsetX) / _transform.scale,
+        y: (box.y - _transform.offsetY) / _transform.scale,
+        width: box.width / _transform.scale,
+        height: box.height / _transform.scale,
+      );
+    }
+    return _pendingRestoredWorldBox;
+  }
+
+  InpaintWorkspaceDraft? _buildCurrentDraft() {
+    final sourcePath = _persistedSourcePath ?? _sourcePath;
+    if (sourcePath == null || sourcePath.isEmpty || _sourceWidth <= 0) {
+      return null;
+    }
+    return InpaintWorkspaceDraft(
+      sourcePath: sourcePath,
+      worldBox: _currentWorldBox,
+      strokes: List<InpaintStroke>.of(_strokes, growable: false),
+      resultLayers: List<InpaintResultLayer>.of(_resultLayers, growable: false),
+      candidates:
+          List<InpaintReviewCandidate>.of(_candidates, growable: false),
+      selectedCandidateId: _selectedCandidateId,
+      reviewOpen: _reviewOpen,
+      layerSequence: _layerSequence,
+      expandPixels: _expandPixels,
+      featherPixels: _featherPixels,
+      inpaintStrength: _inpaintStrength,
+      disabledOriginalImage: _disabledOriginalImage,
+      colorCorrect: _colorCorrect,
+      squareBrush: _squareBrush,
+      brushSizeLevel: _brushSizeLevel,
+      showMask: _showMask,
+    );
+  }
+
+  void _scheduleDraftSave() {
+    if (_draftStore == null || _restoringDraft) return;
+    _draftDirty = true;
+    _draftSaveTimer?.cancel();
+    _draftSaveTimer = Timer(const Duration(milliseconds: 250), () {
+      if (mounted) {
+        unawaited(_persistDraftNow());
+      }
+    });
+  }
+
+  Future<void> _persistDraftNow() async {
+    _draftSaveTimer?.cancel();
+    _draftSaveTimer = null;
+    if (_restoringDraft) return;
+    final store = _draftStore;
+    if (store == null) return;
+    final draft = _buildCurrentDraft();
+    if (draft == null) return;
+    _draftDirty = false;
+    try {
+      await store.save(draft);
+    } catch (_) {
+      // 草稿写入失败不应打断正常重绘操作。
+    }
+  }
+
+  Future<String> _ensurePersistentSourcePath(
+    String path,
+    Uint8List rawBytes,
+    Uint8List decodedPngBytes,
+  ) async {
+    if (_draftStore == null) return path;
+    try {
+      final imagesDir = await ImageUtils.getImageDirectory();
+      final canonicalDir = p.canonicalize(imagesDir.path);
+      final canonicalPath = p.canonicalize(path);
+      if (p.isWithin(canonicalDir, canonicalPath)) {
+        return path;
+      }
+      final ext = p.extension(path).toLowerCase();
+      const allowed = {'.png', '.jpg', '.jpeg', '.webp'};
+      final useOriginalBytes = allowed.contains(ext);
+      final targetExt = useOriginalBytes ? ext : '.png';
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      final targetPath = p.join(
+        imagesDir.path,
+        'inpaint_source_$timestamp$targetExt',
+      );
+      await File(targetPath).writeAsBytes(
+        useOriginalBytes ? rawBytes : decodedPngBytes,
+        flush: true,
+      );
+      return targetPath;
+    } catch (_) {
+      return path;
+    }
+  }
+
+  Future<void> _restoreDraftIfAvailable() async {
+    final store = _draftStore;
+    if (store == null) return;
+    final draft = store.load();
+    if (draft == null) return;
+    if (!File(draft.sourcePath).existsSync()) {
+      unawaited(store.clear());
+      return;
+    }
+    _loadingSourcePath = draft.sourcePath;
+    final restoredLayers = draft.resultLayers
+        .where((layer) => File(layer.imagePath).existsSync())
+        .toList(growable: false);
+    final restoredCandidates = draft.candidates
+        .where((entry) =>
+            File(entry.layerPath).existsSync() &&
+            File(entry.comparisonPath).existsSync() &&
+            File(entry.beforePath).existsSync())
+        .toList(growable: false);
+    final selectedId = draft.selectedCandidateId != null &&
+            restoredCandidates
+                .any((entry) => entry.candidate.id == draft.selectedCandidateId)
+        ? draft.selectedCandidateId
+        : (restoredCandidates.isEmpty
+            ? null
+            : restoredCandidates.last.candidate.id);
+    await _loadImage(
+      draft.sourcePath,
+      resetSession: false,
+      restoredDraft: draft,
+      restoredLayers: restoredLayers,
+      restoredCandidates: restoredCandidates,
+      restoredSelectedCandidateId: selectedId,
+    );
+  }
+
   Future<void> _loadImage(
     String path, {
     bool resetSession = true,
+    InpaintWorkspaceDraft? restoredDraft,
+    List<InpaintResultLayer> restoredLayers = const [],
+    List<InpaintReviewCandidate> restoredCandidates = const [],
+    String? restoredSelectedCandidateId,
   }) async {
     final file = File(path);
     final revision = ++_sourceLoadRevision;
     _maskPreviewScheduler.suspend();
     _loadingSourcePath = path;
     _failedSourcePath = null;
+    if (restoredDraft != null) _restoringDraft = true;
     try {
       if (!await file.exists()) {
+        if (restoredDraft != null) unawaited(_draftStore?.clear());
         throw FileSystemException('找不到图片文件', path);
       }
       await _maskPreviewScheduler.settled;
@@ -567,51 +756,120 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
         _DecodeImageInput(fileBytes),
       );
       if (!mounted || revision != _sourceLoadRevision) return;
+      final effectivePath = restoredDraft == null
+          ? await _ensurePersistentSourcePath(path, fileBytes, result.pngBytes)
+          : path;
+      if (!mounted || revision != _sourceLoadRevision) return;
+      final effectiveReviewOpen = restoredDraft != null &&
+          restoredDraft.reviewOpen &&
+          restoredCandidates.isNotEmpty;
+      final prunedMissing = restoredDraft != null &&
+          (restoredLayers.length != restoredDraft.resultLayers.length ||
+              restoredCandidates.length != restoredDraft.candidates.length ||
+              restoredSelectedCandidateId !=
+                  restoredDraft.selectedCandidateId ||
+              effectiveReviewOpen != restoredDraft.reviewOpen);
       // 保留磁盘上的 PNG 字节供后台光栅化复用（RGBA 无损）。
       _sourcePngBytes = result.pngBytes;
       _sourceTransparency = result.transparency;
+      _persistedSourcePath = effectivePath;
+      _pendingRestoredWorldBox = restoredDraft?.worldBox;
       setState(() {
-        _sourcePath = path;
+        _sourcePath = effectivePath;
         _sourceWidth = result.width;
         _sourceHeight = result.height;
         _transform = const InpaintTransform();
         _box = null;
-        _strokes.clear();
         _draft = null;
         _draftPoints.clear();
-        _strokeCache.cancelStroke();
-        _strokeCache.replaceStrokes(const []);
-        _strokesRevision++;
-        _undo.clear();
-        _redo.clear();
-        _maskPreviewScheduler.invalidate();
-        _maskPreviewSignature = null;
-        _maskPreviewBytes = null;
-        _showMask = true;
-        _uiMode = InpaintUiMode.view;
-        if (resetSession) {
-          _resultLayers.clear();
-          _candidates.clear();
-          _selectedCandidateId = null;
-          _reviewOpen = false;
-          _layerSequence = 0;
-          _sessionSourcePath = null;
-          _sessionMaskPath = null;
-          _activeRevision = null;
-          _batchDelay.cancel();
-          _busy = false;
-          _addingLayer = false;
-          _streamMaskBytes = null;
-          _streamFrame.value = null;
+        if (restoredDraft != null) {
+          _strokes
+            ..clear()
+            ..addAll(restoredDraft.strokes);
+          _strokeCache.cancelStroke();
+          _strokeCache.replaceStrokes(_strokes);
+          _strokesRevision++;
+          _undo.clear();
+          _redo.clear();
+          _maskPreviewScheduler.invalidate();
+          _maskPreviewSignature = null;
+          _maskPreviewBytes = null;
+          _resultLayers
+            ..clear()
+            ..addAll(restoredLayers);
+          _candidates
+            ..clear()
+            ..addAll(restoredCandidates);
+          _selectedCandidateId = restoredSelectedCandidateId;
+          _reviewOpen = effectiveReviewOpen;
+          _layerSequence = math.max(
+            restoredDraft.layerSequence,
+            restoredLayers.length,
+          );
+          _expandPixels = restoredDraft.expandPixels;
+          _featherPixels = restoredDraft.featherPixels;
+          _inpaintStrength = restoredDraft.inpaintStrength;
+          _disabledOriginalImage = restoredDraft.disabledOriginalImage;
+          _colorCorrect = restoredDraft.colorCorrect;
+          _squareBrush = restoredDraft.squareBrush;
+          _brushSizeLevel = restoredDraft.brushSizeLevel;
+          _showMask = restoredDraft.showMask;
+        } else {
+          _strokes.clear();
+          _strokeCache.cancelStroke();
+          _strokeCache.replaceStrokes(const []);
+          _strokesRevision++;
+          _undo.clear();
+          _redo.clear();
+          _maskPreviewScheduler.invalidate();
+          _maskPreviewSignature = null;
+          _maskPreviewBytes = null;
+          _showMask = true;
+          _uiMode = InpaintUiMode.view;
+          if (resetSession) {
+            _resultLayers.clear();
+            _candidates.clear();
+            _selectedCandidateId = null;
+            _reviewOpen = false;
+            _layerSequence = 0;
+            _sessionSourcePath = null;
+            _sessionMaskPath = null;
+            _activeRevision = null;
+            _batchDelay.cancel();
+            _busy = false;
+            _addingLayer = false;
+            _streamMaskBytes = null;
+            _streamFrame.value = null;
+          }
         }
       });
+      if (restoredDraft != null) {
+        _generation.updateInpaintStrength(restoredDraft.inpaintStrength);
+        _generation.updateInpaintOptions(
+          disabledOriginalImage: restoredDraft.disabledOriginalImage,
+          colorCorrect: restoredDraft.colorCorrect,
+        );
+      }
+      if (_generation.sourceImagePath != effectivePath) {
+        _generation.setSourceImagePath(effectivePath);
+      }
+      _restoringDraft = false;
+      if (restoredDraft == null || prunedMissing) {
+        unawaited(_persistDraftNow());
+      }
     } catch (error) {
+      if (restoredDraft != null) {
+        unawaited(_draftStore?.clear());
+      }
       if (mounted && revision == _sourceLoadRevision) {
         _failedSourcePath = path;
-        showFloatingToast(context, '图片加载失败：$error');
+        if (restoredDraft == null) {
+          showFloatingToast(context, '图片加载失败：$error');
+        }
       }
     } finally {
       if (revision == _sourceLoadRevision) {
+        _restoringDraft = false;
         _loadingSourcePath = null;
         if (mounted) setState(() {});
       }
@@ -676,6 +934,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
       _clearActiveStrokePreview();
       _rebuildMaskPath();
     });
+    unawaited(_persistDraftNow());
   }
 
   void _undoStroke() {
@@ -689,6 +948,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
       _clearActiveStrokePreview();
       _rebuildMaskPath();
     });
+    unawaited(_persistDraftNow());
   }
 
   void _redoStroke() {
@@ -702,6 +962,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
       _clearActiveStrokePreview();
       _rebuildMaskPath();
     });
+    unawaited(_persistDraftNow());
   }
 
   Offset _screenToWorld(Offset point) => Offset(
@@ -806,20 +1067,34 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
       offsetX: (_stageSize.width - _sourceWidth * fitScale) / 2,
       offsetY: (_stageSize.height - _sourceHeight * fitScale) / 2,
     );
-    // 初始选择框：按输出分辨率 × 适应缩放，居中于图片。
-    final resolution = _resolution;
-    final width = resolution.$1 * fitScale;
-    final height = resolution.$2 * fitScale;
-    final centerX = _transform.offsetX + _sourceWidth * fitScale / 2;
-    final centerY = _transform.offsetY + _sourceHeight * fitScale / 2;
-    setState(() {
-      _box = InpaintBox(
+    final restoredWorldBox = _pendingRestoredWorldBox;
+    _pendingRestoredWorldBox = null;
+    final InpaintBox nextBox;
+    if (restoredWorldBox != null) {
+      nextBox = InpaintBox(
+        x: _transform.offsetX + restoredWorldBox.x * _transform.scale,
+        y: _transform.offsetY + restoredWorldBox.y * _transform.scale,
+        width: restoredWorldBox.width * _transform.scale,
+        height: restoredWorldBox.height * _transform.scale,
+      );
+    } else {
+      // 初始选择框：按输出分辨率 × 适应缩放，居中于图片。
+      final resolution = _resolution;
+      final width = resolution.$1 * fitScale;
+      final height = resolution.$2 * fitScale;
+      final centerX = _transform.offsetX + _sourceWidth * fitScale / 2;
+      final centerY = _transform.offsetY + _sourceHeight * fitScale / 2;
+      nextBox = InpaintBox(
         x: centerX - width / 2,
         y: centerY - height / 2,
         width: width,
         height: height,
       );
+    }
+    setState(() {
+      _box = nextBox;
     });
+    _scheduleDraftSave();
   }
 
   void _resetFrame() {
@@ -837,6 +1112,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
         height: height,
       );
     });
+    _scheduleDraftSave();
   }
 
   void _zoomWorkspace(double factor) {
@@ -855,6 +1131,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
       case InpaintUiMode.erase:
         _zoomScene(factor, anchor);
     }
+    _scheduleDraftSave();
   }
 
   /// 切换分辨率后调整选择框：保持中心与宽度，重算高度。
@@ -871,6 +1148,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
           width: width,
           height: height,
         ));
+    _scheduleDraftSave();
   }
 
   /// 在屏幕上将输出框边缘吸附到源图边缘；输出框可以独立移出源图。
@@ -975,6 +1253,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
       _draft = null;
       _draftPoints.clear();
     });
+    unawaited(_persistDraftNow());
   }
 
   // ---- 手势 ----
@@ -1075,6 +1354,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
   void _onPointerUp(PointerUpEvent event) {
     _pointers.remove(event.pointer);
     if (_pointers.isEmpty) {
+      final finishedGesture = _gesture;
       if (_gesture == _GestureKind.draw) _finishStroke();
       if (_uiMode == InpaintUiMode.frame && _box != null) {
         setState(() => _box = _snapBox(_box!));
@@ -1086,6 +1366,11 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
       _lastGestureDistance = null;
       // 手势结束，解除页面滚动锁定。
       InpaintWorkspaceCard.gestureActive.value = false;
+      if (finishedGesture == _GestureKind.moveBox ||
+          finishedGesture == _GestureKind.panScene ||
+          finishedGesture == _GestureKind.moveGlobal) {
+        _scheduleDraftSave();
+      }
     }
     setState(() {});
   }
@@ -1149,6 +1434,9 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
       _reviewOpen = false;
     });
     _maskPreviewScheduler.suspend();
+    BackgroundKeepAliveService.instance.acquire(
+      notificationText: total > 1 ? '局部重绘 0/$total' : '正在局部重绘…',
+    );
     try {
       // 固定本轮模型、分辨率、提示词与采样选项，避免光栅化期间 UI/VM
       // 变化让同一批结果落入不同尺寸或使用不同提示词。
@@ -1204,6 +1492,10 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
       setState(() => _streamMaskBytes = raster.maskPng);
       for (var index = 0; index < total; index++) {
         if (_generation.isBatchCancelling) break;
+        if (total > 1) {
+          BackgroundKeepAliveService.instance
+              .updateNotification('局部重绘 ${index + 1}/$total');
+        }
         _streamFrame.value = null;
         final task = requestTemplates[index].copyWith(
           sourceImagePath: basePath,
@@ -1264,7 +1556,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
               _candidates.clear();
               receivedCandidate = true;
             }
-            _candidates.add(_ReviewCandidate(
+            _candidates.add(InpaintReviewCandidate(
               InpaintCandidate(
                 id: completed.taskId,
                 imagePath: generatedPath,
@@ -1284,6 +1576,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
             _batchCompleted++;
             _addingLayer = false;
           });
+          unawaited(_persistDraftNow());
         } else {
           showFloatingToast(context, completed.errorMessage ?? '重绘失败');
           break;
@@ -1306,6 +1599,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
       }
       return false;
     } finally {
+      BackgroundKeepAliveService.instance.release();
       if (mounted && revision == _activeRevision) {
         _streamFrame.value = null;
         setState(() {
@@ -1314,18 +1608,19 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
           _addingLayer = false;
           _reviewOpen = _candidates.isNotEmpty;
         });
+        unawaited(_persistDraftNow());
       }
     }
   }
 
-  _ReviewCandidate? get _selectedCandidate {
+  InpaintReviewCandidate? get _selectedCandidate {
     for (final entry in _candidates) {
       if (entry.candidate.id == _selectedCandidateId) return entry;
     }
     return null;
   }
 
-  bool _isApplied(_ReviewCandidate entry) =>
+  bool _isApplied(InpaintReviewCandidate entry) =>
       _resultLayers.any((layer) => layer.id == entry.candidate.id);
 
   void _applySelectedCandidate() {
@@ -1354,6 +1649,98 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
       _showMask = false;
       _uiMode = InpaintUiMode.view;
     });
+    unawaited(_persistDraftNow());
+    unawaited(_enqueueSaveAppliedCompositeToHistory(entry));
+  }
+
+  Future<void> _enqueueSaveAppliedCompositeToHistory(
+    InpaintReviewCandidate entry,
+  ) async {
+    if (!sl.isRegistered<HistoryRepository>()) return;
+    final sourcePng = _sourcePngBytes;
+    final sourceWidth = _sourceWidth;
+    final sourceHeight = _sourceHeight;
+    if (sourcePng == null || sourceWidth <= 0 || sourceHeight <= 0) return;
+    final historyRepo = sl<HistoryRepository>();
+    final strokesSnapshot = List<InpaintStroke>.of(_strokes, growable: false);
+    final visibleLayersSnapshot =
+        _resultLayers.where((layer) => layer.visible).toList(growable: false);
+    final sourcePathForHistory = _persistedSourcePath ?? _sourcePath;
+    final taskTemplate = _generation.buildInpaintTask(
+      sourcePath: sourcePathForHistory ?? '',
+      maskPath: entry.candidate.maskImagePath,
+      prompt: _promptController.text,
+      negativePrompt: _negativeController.text,
+      strength: _inpaintStrength,
+      disabledOriginalImage: _disabledOriginalImage,
+      colorCorrect: _colorCorrect,
+      seed: entry.candidate.seed,
+    );
+    final saveRevision = ++_historySaveRevision;
+    final guard = sl.isRegistered<AppUpdateInstallGuard>()
+        ? sl<AppUpdateInstallGuard>()
+        : null;
+    final completer = Completer<void>();
+    _historySaveQueue = _historySaveQueue.then((_) async {
+      final finish = guard?.beginActivity('局部重绘合成图仍在保存到历史');
+      _savingHistoryCount++;
+      try {
+        if (saveRevision != _historySaveRevision) return;
+        final layerInputs = <_CompositeLayerInput>[
+          for (final layer in visibleLayersSnapshot)
+            if (File(layer.imagePath).existsSync())
+              _CompositeLayerInput(
+                await File(layer.imagePath).readAsBytes(),
+                layer.worldRect,
+              ),
+        ];
+        final composite = await compute<_CompositeWorkspaceInput, Uint8List>(
+          _composeWorkspaceIsolate,
+          _CompositeWorkspaceInput(sourcePng, strokesSnapshot, layerInputs),
+        );
+        if (saveRevision != _historySaveRevision) return;
+        final dir = await ImageUtils.getImageDirectory();
+        final timestamp = DateTime.now().millisecondsSinceEpoch;
+        final compositePath = '${dir.path}${Platform.pathSeparator}'
+            'inpaint_composite_${timestamp}_$saveRevision.png';
+        await File(compositePath).writeAsBytes(composite, flush: true);
+        final now = DateTime.now();
+        final historyTask = taskTemplate.copyWith(
+          clearId: true,
+          clearImageUrl: true,
+          taskId: const Uuid().v4(),
+          status: AppConstants.taskSuccess,
+          imagePath: compositePath,
+          sourceImagePath: sourcePathForHistory,
+          maskImagePath: entry.candidate.maskImagePath,
+          width: sourceWidth,
+          height: sourceHeight,
+          size: '${sourceWidth}x$sourceHeight',
+          seed: entry.candidate.seed,
+          createdAt: now,
+          completedAt: now,
+          isInternal: false,
+        );
+        final savedTask = await historyRepo.saveTask(historyTask);
+        if (sl.isRegistered<HistoryViewModel>()) {
+          unawaited(sl<HistoryViewModel>().loadHistory(refresh: true));
+        }
+        if (mounted) {
+          _generation.addCompletedWorkspaceResult(savedTask);
+          showFloatingToast(context, '已应用图层并保存到历史');
+        }
+      } catch (error) {
+        if (mounted) {
+          showFloatingToast(context, '保存到历史失败：$error');
+        }
+      } finally {
+        _savingHistoryCount--;
+        finish?.call();
+      }
+    }).whenComplete(() {
+      if (!completer.isCompleted) completer.complete();
+    });
+    await completer.future;
   }
 
   void _discardSelectedCandidate() {
@@ -1367,6 +1754,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
           : _candidates[index.clamp(0, _candidates.length - 1)].candidate.id;
       if (_candidates.isEmpty) _reviewOpen = false;
     });
+    unawaited(_persistDraftNow());
   }
 
   Future<void> _saveCompositeToGallery() async {
@@ -1421,10 +1809,12 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
         _resultLayers[index] = layer.copyWith(visible: !layer.visible);
       }
     });
+    unawaited(_persistDraftNow());
   }
 
   void _removeResultLayer(InpaintResultLayer layer) {
     setState(() => _resultLayers.removeWhere((entry) => entry.id == layer.id));
+    unawaited(_persistDraftNow());
   }
 
   (int, int) get _resolution {
@@ -1531,14 +1921,12 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
                     ? 'inpaint-negative-prompt'
                     : 'inpaint-positive-prompt'),
                 controller: negative ? _negativeController : _promptController,
-                showFooter: !negative,
-                transparentBackground: _generation.inpaintTransparentBackground,
-                onTransparentBackgroundChanged: (value) => _generation
-                    .updateTransparentBackground(value, inpaint: true),
                 numericEmphasisEnabled: EmphasisController.modelSupportsNumeric(
                   _generation.currentModelOption?.actualModel ??
                       _generation.selectedModel,
                 ),
+                protectionScopeKey:
+                    negative ? 'inpaint_negative' : 'inpaint_positive',
                 enabled: !_busy,
                 hintText: negative ? '不希望出现的内容' : '描述画面、风格与构图',
                 onChanged: negative
@@ -2336,7 +2724,10 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
               TextButton.icon(
                 onPressed: _busy
                     ? null
-                    : () => setState(() => _reviewOpen = !_reviewOpen),
+                    : () {
+                        setState(() => _reviewOpen = !_reviewOpen);
+                        unawaited(_persistDraftNow());
+                      },
                 icon: Icon(
                   _reviewOpen ? Icons.edit_outlined : Icons.compare,
                   size: 16,
@@ -2362,10 +2753,13 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
                     key: ValueKey('inpaint-candidate-$index'),
                     onTap: _busy
                         ? null
-                        : () => setState(() {
+                        : () {
+                            setState(() {
                               _selectedCandidateId = entry.candidate.id;
                               _reviewOpen = true;
-                            }),
+                            });
+                            unawaited(_persistDraftNow());
+                          },
                     borderRadius: BorderRadius.circular(9),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 160),
@@ -2459,11 +2853,13 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
               _squareBrush = square;
               _brushSizeLevel = sizeLevel;
             });
+            _scheduleDraftSave();
           },
         ),
       );
     } finally {
       _brushSheetOpen = false;
+      unawaited(_persistDraftNow());
     }
   }
 
@@ -2654,12 +3050,14 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
 
   Widget _buildParams() {
     return Column(children: [
-      _paramSlider('方形遮罩扩展', _expandPixels.toDouble(), 0, 32,
-          (v) => _expandPixels = v.round(),
-          divisions: 32, unit: 'px'),
-      _paramSlider('羽化', _featherPixels.toDouble(), 0, 32,
-          (v) => _featherPixels = v.round(),
-          divisions: 32, unit: 'px'),
+      _paramSlider('方形遮罩扩展', _expandPixels.toDouble(), 0, 32, (v) {
+        _expandPixels = v.round();
+        _scheduleDraftSave();
+      }, divisions: 32, unit: 'px'),
+      _paramSlider('羽化', _featherPixels.toDouble(), 0, 32, (v) {
+        _featherPixels = v.round();
+        _scheduleDraftSave();
+      }, divisions: 32, unit: 'px'),
       _paramSlider(
         '重绘强度',
         _inpaintStrength,
@@ -2668,6 +3066,7 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
         (v) {
           _inpaintStrength = v;
           _generation.updateInpaintStrength(v);
+          _scheduleDraftSave();
         },
         divisions: 99,
         fractional: true,
@@ -2679,10 +3078,13 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
         value: _colorCorrect,
         onChanged: _busy
             ? null
-            : (value) => setState(() {
+            : (value) {
+                setState(() {
                   _colorCorrect = value;
                   _generation.updateInpaintOptions(colorCorrect: value);
-                }),
+                });
+                unawaited(_persistDraftNow());
+              },
       ),
       SwitchListTile.adaptive(
         key: const ValueKey('inpaint-ignore-original'),
@@ -2691,11 +3093,27 @@ class _InpaintWorkspaceCardState extends State<InpaintWorkspaceCard>
         value: _disabledOriginalImage,
         onChanged: _busy
             ? null
-            : (value) => setState(() {
+            : (value) {
+                setState(() {
                   _disabledOriginalImage = value;
                   _generation.updateInpaintOptions(
                       disabledOriginalImage: value);
-                }),
+                });
+                unawaited(_persistDraftNow());
+              },
+      ),
+      SwitchListTile.adaptive(
+        key: const ValueKey('inpaint-transparent-background'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('透明背景', style: TextStyle(fontSize: 13)),
+        value: _generation.inpaintTransparentBackground,
+        onChanged: _busy
+            ? null
+            : (value) {
+                setState(() {
+                  _generation.updateTransparentBackground(value, inpaint: true);
+                });
+              },
       ),
     ]);
   }

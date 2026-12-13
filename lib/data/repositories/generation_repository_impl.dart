@@ -125,10 +125,15 @@ class GenerationRepositoryImpl implements GenerationRepository {
               ep.id ==
               (task.endpointId ?? AppConstants.novelAiOfficialEndpointId))
           .firstOrNull;
-      final baseUrl = endpoint?.baseUrl ?? '';
+      final activeProfile = endpoint?.effectiveActiveOfficialProfile;
+      final baseUrl =
+          activeProfile?.normalizedBaseUrl ?? endpoint?.baseUrl ?? '';
       final isCustom = NovelAiConnection.isCustomBaseUrl(baseUrl);
       final api = _officialApiService.forBaseUrl(baseUrl);
-      final token = await _officialTokenStore.readForBaseUrl(baseUrl);
+      final token = await _officialTokenStore.readForProfile(
+        activeProfile?.id,
+        baseUrl,
+      );
       if (token == null || token.trim().isEmpty) {
         throw ApiException(
           message: isCustom

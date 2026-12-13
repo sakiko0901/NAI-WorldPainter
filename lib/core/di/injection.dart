@@ -12,6 +12,7 @@ import 'package:nai_huishi/data/datasources/remote/app_update_source.dart';
 import 'package:nai_huishi/data/datasources/local/database_helper.dart';
 import 'package:nai_huishi/data/datasources/local/daily_stats_local_datasource.dart';
 import 'package:nai_huishi/data/datasources/local/generated_image_cleanup.dart';
+import 'package:nai_huishi/data/datasources/local/inpaint_workspace_draft_store.dart';
 import 'package:nai_huishi/data/datasources/local/llm_chat_local_datasource.dart';
 import 'package:nai_huishi/data/datasources/local/official_novelai_token_store.dart';
 import 'package:nai_huishi/data/datasources/local/settings_local_datasource.dart';
@@ -157,6 +158,8 @@ Future<void> configureDependencies() async {
 
   sl.registerSingleton<SettingsLocalDatasource>(
       SettingsLocalDatasource(sl<SharedPreferences>()));
+  sl.registerSingleton<InpaintWorkspaceDraftStore>(
+      InpaintWorkspaceDraftStore(sl<SharedPreferences>()));
   sl.registerSingleton<OfficialNovelAiTokenStore>(OfficialNovelAiTokenStore());
   sl.registerSingleton<OfficialNovelAiApiService>(OfficialNovelAiApiService());
   sl.registerSingleton<NovelAiApiService>(NovelAiApiService(sl<Dio>()));

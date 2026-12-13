@@ -53,6 +53,7 @@ class AppConstants {
   static const String keyInpaintPromptDraft = 'inpaint_prompt_draft';
   static const String keyInpaintNegativePromptDraft =
       'inpaint_negative_prompt_draft';
+  static const String keyInpaintWorkspaceDraft = 'inpaint_workspace_draft_v1';
 
   // LLM 提示词辅助（旧单配置，仅用于迁移，迁移后不再读取）
   static const String keyLlmApiKey = 'llm_api_key';

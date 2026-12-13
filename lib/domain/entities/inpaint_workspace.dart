@@ -70,6 +70,28 @@ class InpaintPoint extends Equatable {
 
   Offset get offset => Offset(x, y);
 
+  Map<String, dynamic> toJson() => {'x': x, 'y': y};
+
+  factory InpaintPoint.fromJson(Map<String, dynamic> json) => InpaintPoint(
+        _asDouble(json['x']) ?? 0,
+        _asDouble(json['y']) ?? 0,
+      );
+
+  static InpaintPoint? tryFromDynamic(Object? raw) {
+    if (raw is List && raw.length >= 2) {
+      final x = _asDouble(raw[0]);
+      final y = _asDouble(raw[1]);
+      if (x != null && y != null) return InpaintPoint(x, y);
+      return null;
+    }
+    if (raw is Map) {
+      final x = _asDouble(raw['x']);
+      final y = _asDouble(raw['y']);
+      if (x != null && y != null) return InpaintPoint(x, y);
+    }
+    return null;
+  }
+
   @override
   List<Object?> get props => [x, y];
 }
@@ -100,6 +122,87 @@ class InpaintStroke extends Equatable {
     this.rectangle,
     this.square = false,
   });
+
+  Map<String, dynamic> toJson() => {
+        'target': target.name,
+        'mode': mode.name,
+        'type': type.name,
+        'size': size,
+        'color': color,
+        'opacity': opacity,
+        'square': square,
+        'points': [
+          for (final point in points) [point.x, point.y],
+        ],
+        if (start != null) 'start': start!.toJson(),
+        if (rectangle != null)
+          'rectangle': {
+            'left': rectangle!.left,
+            'top': rectangle!.top,
+            'width': rectangle!.width,
+            'height': rectangle!.height,
+          },
+      };
+
+  factory InpaintStroke.fromJson(Map<String, dynamic> json) =>
+      tryFromJson(json) ??
+      const InpaintStroke(
+        target: InpaintPaintTarget.mask,
+        mode: InpaintStrokeMode.paint,
+        type: InpaintStrokeType.path,
+        size: 16,
+      );
+
+  static InpaintStroke? tryFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final json = Map<String, dynamic>.from(raw);
+    final rawPoints = json['points'];
+    final points = <InpaintPoint>[];
+    if (rawPoints is List) {
+      for (final item in rawPoints) {
+        final parsed = InpaintPoint.tryFromDynamic(item);
+        if (parsed != null) points.add(parsed);
+      }
+    }
+    Rect? rect;
+    final rawRect = json['rectangle'];
+    if (rawRect is Map) {
+      final left = _asDouble(rawRect['left']);
+      final top = _asDouble(rawRect['top']);
+      final width = _asDouble(rawRect['width']);
+      final height = _asDouble(rawRect['height']);
+      if (left != null && top != null && width != null && height != null) {
+        rect = Rect.fromLTWH(left, top, width, height);
+      }
+    }
+    final size = (_asDouble(json['size']) ?? 16.0).clamp(1.0, 4096.0).toDouble();
+    final opacity =
+        (_asDouble(json['opacity']) ?? 0.35).clamp(0.0, 1.0).toDouble();
+    return InpaintStroke(
+      target: _enumByName(
+        InpaintPaintTarget.values,
+        json['target'],
+        InpaintPaintTarget.mask,
+      ),
+      mode: _enumByName(
+        InpaintStrokeMode.values,
+        json['mode'],
+        InpaintStrokeMode.paint,
+      ),
+      type: _enumByName(
+        InpaintStrokeType.values,
+        json['type'],
+        InpaintStrokeType.path,
+      ),
+      size: size,
+      color: _asInt(json['color']) ?? 0xffff4d4f,
+      opacity: opacity,
+      square: _asBool(json['square']) ?? false,
+      points: points,
+      start: InpaintPoint.tryFromDynamic(json['start']),
+      rectangle: rect,
+    );
+  }
 
   @override
   List<Object?> get props => [
@@ -156,6 +259,34 @@ class InpaintViewport extends Equatable {
     required this.width,
     required this.height,
   });
+
+  Map<String, dynamic> toJson() => {
+        'x': x,
+        'y': y,
+        'width': width,
+        'height': height,
+      };
+
+  factory InpaintViewport.fromJson(Map<String, dynamic> json) =>
+      tryFromJson(json) ??
+      const InpaintViewport(x: 0, y: 0, width: 1, height: 1);
+
+  static InpaintViewport? tryFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final x = _asDouble(raw['x']);
+    final y = _asDouble(raw['y']);
+    final width = _asDouble(raw['width']);
+    final height = _asDouble(raw['height']);
+    if (x == null ||
+        y == null ||
+        width == null ||
+        height == null ||
+        width <= 0 ||
+        height <= 0) {
+      return null;
+    }
+    return InpaintViewport(x: x, y: y, width: width, height: height);
+  }
 
   InpaintViewport move(double dx, double dy) => InpaintViewport(
         x: x + dx,
@@ -248,6 +379,60 @@ class InpaintCandidate extends Equatable {
     this.seed,
   });
 
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'imagePath': imagePath,
+        'baseImagePath': baseImagePath,
+        'workspaceImagePath': workspaceImagePath,
+        'maskImagePath': maskImagePath,
+        'worldRect': worldRect.toJson(),
+        'status': status.name,
+        if (seed != null) 'seed': seed,
+      };
+
+  factory InpaintCandidate.fromJson(Map<String, dynamic> json) =>
+      tryFromJson(json) ??
+      const InpaintCandidate(
+        id: '',
+        imagePath: '',
+        baseImagePath: '',
+        workspaceImagePath: '',
+        maskImagePath: '',
+        worldRect: InpaintViewport(x: 0, y: 0, width: 1, height: 1),
+      );
+
+  static InpaintCandidate? tryFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = _asNonEmptyString(raw['id']);
+    final imagePath = _asNonEmptyString(raw['imagePath']);
+    final baseImagePath = _asNonEmptyString(raw['baseImagePath']);
+    final workspaceImagePath = _asNonEmptyString(raw['workspaceImagePath']);
+    final maskImagePath = _asNonEmptyString(raw['maskImagePath']);
+    final worldRect = InpaintViewport.tryFromJson(raw['worldRect']);
+    if (id == null ||
+        imagePath == null ||
+        baseImagePath == null ||
+        workspaceImagePath == null ||
+        maskImagePath == null ||
+        worldRect == null) {
+      return null;
+    }
+    return InpaintCandidate(
+      id: id,
+      imagePath: imagePath,
+      baseImagePath: baseImagePath,
+      workspaceImagePath: workspaceImagePath,
+      maskImagePath: maskImagePath,
+      worldRect: worldRect,
+      status: _enumByName(
+        InpaintCandidateStatus.values,
+        raw['status'],
+        InpaintCandidateStatus.pending,
+      ),
+      seed: _asInt(raw['seed']),
+    );
+  }
+
   InpaintCandidate copyWith({
     String? baseImagePath,
     String? workspaceImagePath,
@@ -298,6 +483,56 @@ class InpaintResultLayer extends Equatable {
     this.visible = true,
   });
 
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'imagePath': imagePath,
+        'width': width,
+        'height': height,
+        'worldRect': worldRect.toJson(),
+        'visible': visible,
+      };
+
+  factory InpaintResultLayer.fromJson(Map<String, dynamic> json) =>
+      tryFromJson(json) ??
+      const InpaintResultLayer(
+        id: '',
+        name: '',
+        imagePath: '',
+        width: 1,
+        height: 1,
+        worldRect: InpaintViewport(x: 0, y: 0, width: 1, height: 1),
+      );
+
+  static InpaintResultLayer? tryFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = _asNonEmptyString(raw['id']);
+    final name = _asNonEmptyString(raw['name']);
+    final imagePath = _asNonEmptyString(raw['imagePath']);
+    final width = _asInt(raw['width']);
+    final height = _asInt(raw['height']);
+    final worldRect = InpaintViewport.tryFromJson(raw['worldRect']);
+    if (id == null ||
+        name == null ||
+        imagePath == null ||
+        width == null ||
+        height == null ||
+        width <= 0 ||
+        height <= 0 ||
+        worldRect == null) {
+      return null;
+    }
+    return InpaintResultLayer(
+      id: id,
+      name: name,
+      imagePath: imagePath,
+      width: width,
+      height: height,
+      worldRect: worldRect,
+      visible: _asBool(raw['visible']) ?? true,
+    );
+  }
+
   InpaintResultLayer copyWith({bool? visible}) => InpaintResultLayer(
         id: id,
         name: name,
@@ -317,6 +552,265 @@ class InpaintResultLayer extends Equatable {
         height,
         worldRect,
         visible,
+      ];
+}
+
+class InpaintReviewCandidate extends Equatable {
+  final InpaintCandidate candidate;
+  final String layerPath;
+  final String comparisonPath;
+  final String beforePath;
+  final int width;
+  final int height;
+
+  const InpaintReviewCandidate(
+    this.candidate,
+    this.layerPath,
+    this.comparisonPath,
+    this.beforePath,
+    this.width,
+    this.height,
+  );
+
+  Map<String, dynamic> toJson() => {
+        'candidate': candidate.toJson(),
+        'layerPath': layerPath,
+        'comparisonPath': comparisonPath,
+        'beforePath': beforePath,
+        'width': width,
+        'height': height,
+      };
+
+  factory InpaintReviewCandidate.fromJson(Map<String, dynamic> json) =>
+      tryFromJson(json) ??
+      InpaintReviewCandidate(
+        InpaintCandidate.fromJson(const {}),
+        '',
+        '',
+        '',
+        1,
+        1,
+      );
+
+  static InpaintReviewCandidate? tryFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final candidate = InpaintCandidate.tryFromJson(raw['candidate']);
+    final layerPath = _asNonEmptyString(raw['layerPath']);
+    final comparisonPath = _asNonEmptyString(raw['comparisonPath']);
+    final beforePath = _asNonEmptyString(raw['beforePath']);
+    final width = _asInt(raw['width']);
+    final height = _asInt(raw['height']);
+    if (candidate == null ||
+        layerPath == null ||
+        comparisonPath == null ||
+        beforePath == null ||
+        width == null ||
+        height == null ||
+        width <= 0 ||
+        height <= 0) {
+      return null;
+    }
+    return InpaintReviewCandidate(
+      candidate,
+      layerPath,
+      comparisonPath,
+      beforePath,
+      width,
+      height,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+        candidate,
+        layerPath,
+        comparisonPath,
+        beforePath,
+        width,
+        height,
+      ];
+}
+
+class InpaintWorkspaceDraft extends Equatable {
+  static const int currentVersion = 1;
+
+  final int version;
+  final String sourcePath;
+  final InpaintViewport? worldBox;
+  final List<InpaintStroke> strokes;
+  final List<InpaintResultLayer> resultLayers;
+  final List<InpaintReviewCandidate> candidates;
+  final String? selectedCandidateId;
+  final bool reviewOpen;
+  final int layerSequence;
+  final int expandPixels;
+  final int featherPixels;
+  final double inpaintStrength;
+  final bool disabledOriginalImage;
+  final bool colorCorrect;
+  final bool squareBrush;
+  final int brushSizeLevel;
+  final bool showMask;
+
+  const InpaintWorkspaceDraft({
+    this.version = currentVersion,
+    required this.sourcePath,
+    this.worldBox,
+    this.strokes = const [],
+    this.resultLayers = const [],
+    this.candidates = const [],
+    this.selectedCandidateId,
+    this.reviewOpen = false,
+    this.layerSequence = 0,
+    this.expandPixels = 8,
+    this.featherPixels = 8,
+    this.inpaintStrength = 0.96,
+    this.disabledOriginalImage = false,
+    this.colorCorrect = true,
+    this.squareBrush = false,
+    this.brushSizeLevel = 3,
+    this.showMask = true,
+  });
+
+  InpaintWorkspaceDraft copyWith({
+    int? version,
+    String? sourcePath,
+    InpaintViewport? worldBox,
+    bool clearWorldBox = false,
+    List<InpaintStroke>? strokes,
+    List<InpaintResultLayer>? resultLayers,
+    List<InpaintReviewCandidate>? candidates,
+    String? selectedCandidateId,
+    bool clearSelectedCandidateId = false,
+    bool? reviewOpen,
+    int? layerSequence,
+    int? expandPixels,
+    int? featherPixels,
+    double? inpaintStrength,
+    bool? disabledOriginalImage,
+    bool? colorCorrect,
+    bool? squareBrush,
+    int? brushSizeLevel,
+    bool? showMask,
+  }) =>
+      InpaintWorkspaceDraft(
+        version: version ?? this.version,
+        sourcePath: sourcePath ?? this.sourcePath,
+        worldBox: clearWorldBox ? null : (worldBox ?? this.worldBox),
+        strokes: strokes ?? this.strokes,
+        resultLayers: resultLayers ?? this.resultLayers,
+        candidates: candidates ?? this.candidates,
+        selectedCandidateId: clearSelectedCandidateId
+            ? null
+            : (selectedCandidateId ?? this.selectedCandidateId),
+        reviewOpen: reviewOpen ?? this.reviewOpen,
+        layerSequence: layerSequence ?? this.layerSequence,
+        expandPixels: expandPixels ?? this.expandPixels,
+        featherPixels: featherPixels ?? this.featherPixels,
+        inpaintStrength: inpaintStrength ?? this.inpaintStrength,
+        disabledOriginalImage:
+            disabledOriginalImage ?? this.disabledOriginalImage,
+        colorCorrect: colorCorrect ?? this.colorCorrect,
+        squareBrush: squareBrush ?? this.squareBrush,
+        brushSizeLevel: brushSizeLevel ?? this.brushSizeLevel,
+        showMask: showMask ?? this.showMask,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'version': version,
+        'sourcePath': sourcePath,
+        if (worldBox != null) 'worldBox': worldBox!.toJson(),
+        'strokes': [for (final stroke in strokes) stroke.toJson()],
+        'resultLayers': [for (final layer in resultLayers) layer.toJson()],
+        'candidates': [for (final candidate in candidates) candidate.toJson()],
+        if (selectedCandidateId != null)
+          'selectedCandidateId': selectedCandidateId,
+        'reviewOpen': reviewOpen,
+        'layerSequence': layerSequence,
+        'expandPixels': expandPixels,
+        'featherPixels': featherPixels,
+        'inpaintStrength': inpaintStrength,
+        'disabledOriginalImage': disabledOriginalImage,
+        'colorCorrect': colorCorrect,
+        'squareBrush': squareBrush,
+        'brushSizeLevel': brushSizeLevel,
+        'showMask': showMask,
+      };
+
+  static InpaintWorkspaceDraft? tryFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final sourcePath = _asNonEmptyString(raw['sourcePath']);
+    if (sourcePath == null) return null;
+
+    final strokes = <InpaintStroke>[];
+    final rawStrokes = raw['strokes'];
+    if (rawStrokes is List) {
+      for (final item in rawStrokes) {
+        final parsed = InpaintStroke.tryFromJson(item);
+        if (parsed != null) strokes.add(parsed);
+      }
+    }
+
+    final resultLayers = <InpaintResultLayer>[];
+    final rawLayers = raw['resultLayers'];
+    if (rawLayers is List) {
+      for (final item in rawLayers) {
+        final parsed = InpaintResultLayer.tryFromJson(item);
+        if (parsed != null) resultLayers.add(parsed);
+      }
+    }
+
+    final candidates = <InpaintReviewCandidate>[];
+    final rawCandidates = raw['candidates'];
+    if (rawCandidates is List) {
+      for (final item in rawCandidates) {
+        final parsed = InpaintReviewCandidate.tryFromJson(item);
+        if (parsed != null) candidates.add(parsed);
+      }
+    }
+
+    return InpaintWorkspaceDraft(
+      version: _asInt(raw['version']) ?? currentVersion,
+      sourcePath: sourcePath,
+      worldBox: InpaintViewport.tryFromJson(raw['worldBox']),
+      strokes: strokes,
+      resultLayers: resultLayers,
+      candidates: candidates,
+      selectedCandidateId: _asNonEmptyString(raw['selectedCandidateId']),
+      reviewOpen: _asBool(raw['reviewOpen']) ?? false,
+      layerSequence: math.max(0, _asInt(raw['layerSequence']) ?? 0),
+      expandPixels: (_asInt(raw['expandPixels']) ?? 8).clamp(0, 32).toInt(),
+      featherPixels: (_asInt(raw['featherPixels']) ?? 8).clamp(0, 32).toInt(),
+      inpaintStrength:
+          (_asDouble(raw['inpaintStrength']) ?? 0.96).clamp(0.01, 1.0).toDouble(),
+      disabledOriginalImage: _asBool(raw['disabledOriginalImage']) ?? false,
+      colorCorrect: _asBool(raw['colorCorrect']) ?? true,
+      squareBrush: _asBool(raw['squareBrush']) ?? false,
+      brushSizeLevel:
+          (_asInt(raw['brushSizeLevel']) ?? 3).clamp(1, 10).toInt(),
+      showMask: _asBool(raw['showMask']) ?? true,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+        version,
+        sourcePath,
+        worldBox,
+        strokes,
+        resultLayers,
+        candidates,
+        selectedCandidateId,
+        reviewOpen,
+        layerSequence,
+        expandPixels,
+        featherPixels,
+        inpaintStrength,
+        disabledOriginalImage,
+        colorCorrect,
+        squareBrush,
+        brushSizeLevel,
+        showMask,
       ];
 }
 
@@ -364,4 +858,39 @@ class InpaintWorkspaceSnapshot extends Equatable {
 
   @override
   List<Object?> get props => [transform, viewport, strokes];
+}
+
+double? _asDouble(Object? value) {
+  if (value is num) {
+    final result = value.toDouble();
+    return result.isFinite ? result : null;
+  }
+  if (value is String) {
+    final result = double.tryParse(value);
+    if (result != null && result.isFinite) return result;
+  }
+  return null;
+}
+
+int? _asInt(Object? value) {
+  if (value is int) return value;
+  if (value is num && value.isFinite) return value.toInt();
+  if (value is String) return int.tryParse(value);
+  return null;
+}
+
+bool? _asBool(Object? value) => value is bool ? value : null;
+
+String? _asNonEmptyString(Object? value) {
+  if (value is String && value.isNotEmpty) return value;
+  return null;
+}
+
+T _enumByName<T extends Enum>(List<T> values, Object? raw, T fallback) {
+  if (raw is String) {
+    for (final value in values) {
+      if (value.name == raw) return value;
+    }
+  }
+  return fallback;
 }

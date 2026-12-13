@@ -522,9 +522,19 @@ class _ArtistCardState extends State<_ArtistCard> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final imagePath = widget.artist.imagePath;
-    final isFile = imagePath.isNotEmpty && File(imagePath).existsSync();
     final isNetwork =
         imagePath.startsWith('http://') || imagePath.startsWith('https://');
+    final cacheWidth = ((MediaQuery.sizeOf(context).width - 46) *
+            MediaQuery.devicePixelRatioOf(context) /
+            2)
+        .ceil()
+        .clamp(96, 768);
+    Widget placeholder() => ColoredBox(
+          color: theme.colorScheme.surface,
+          child: Icon(CupertinoIcons.person_crop_square,
+              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.24),
+              size: 42),
+        );
     return GestureDetector(
       onTap: widget.onTap,
       onLongPressStart: (_) => setState(() => _pressed = true),
@@ -552,18 +562,19 @@ class _ArtistCardState extends State<_ArtistCard> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (isFile)
-                Image.file(File(imagePath), fit: BoxFit.cover)
-              else if (isNetwork)
-                Image.network(imagePath, fit: BoxFit.cover)
+              if (imagePath.isNotEmpty)
+                Image(
+                  image: ResizeImage(
+                    isNetwork
+                        ? NetworkImage(imagePath) as ImageProvider
+                        : FileImage(File(imagePath)),
+                    width: cacheWidth,
+                  ),
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => placeholder(),
+                )
               else
-                Container(
-                  color: theme.colorScheme.surface,
-                  child: Icon(CupertinoIcons.person_crop_square,
-                      color: theme.colorScheme.onSurfaceVariant
-                          .withValues(alpha: 0.24),
-                      size: 42),
-                ),
+                placeholder(),
               Positioned(
                 left: 8,
                 top: 8,

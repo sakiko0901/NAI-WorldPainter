@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dio/dio.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:nai_huishi/core/utils/image_utils.dart';
 import 'package:nai_huishi/data/datasources/local/llm_chat_local_datasource.dart';
 import 'package:nai_huishi/data/datasources/remote/llm_api_service.dart';
 import 'package:nai_huishi/data/repositories/llm_chat_repository_impl.dart';
@@ -11,6 +12,18 @@ import 'package:nai_huishi/domain/entities/prompt_draft_snapshot.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('background attachment encoding preserves order and large image bytes',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('chat-encode-');
+    addTearDown(() => dir.delete(recursive: true));
+    final large = Uint8List(128 * 1024)..last = 42;
+    final first = await File('${dir.path}/one').writeAsBytes(large);
+    final second = await File('${dir.path}/two').writeAsBytes([1, 2, 3]);
+    final encoded =
+        await ImageUtils.readBase64Images([first.path, second.path]);
+    expect(encoded.last, 'AQID');
+    expect(await ImageUtils.decodeBase64Image(encoded.first), large);
+  });
   test('multiple attachments survive reload and are cleaned with their message',
       () async {
     sqfliteFfiInit();

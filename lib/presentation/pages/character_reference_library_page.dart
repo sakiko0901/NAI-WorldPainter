@@ -179,13 +179,14 @@ class _CharacterReferenceLibraryPageState
     final controller = _tab == _LibraryTab.online
         ? _onlineScrollController
         : _savedScrollController;
-    final offset =
-        controller.hasClients ? controller.offset.clamp(0.0, 200.0) : 0.0;
+    final offset = controller.hasClients
+        ? controller.offset.clamp(0.0, ProgressiveTopBlur.fullBlurOffset)
+        : 0.0;
     _updateScrollOffset(offset);
   }
 
   void _updateScrollOffset(double pixels) {
-    final next = pixels.clamp(0.0, 200.0);
+    final next = pixels.clamp(0.0, ProgressiveTopBlur.fullBlurOffset);
     if (_scrollOffset.value == next) return;
     if (SchedulerBinding.instance.schedulerPhase ==
         SchedulerPhase.persistentCallbacks) {

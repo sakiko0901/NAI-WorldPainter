@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
@@ -13,8 +14,15 @@ class BackgroundKeepAliveService {
       BackgroundKeepAliveService._();
 
   int _refCount = 0;
+  int _acquireCount = 0;
   bool _initialized = false;
   Future<void> _platformWork = Future.value();
+
+  @visibleForTesting
+  int get debugRefCount => _refCount;
+
+  @visibleForTesting
+  int get debugAcquireCount => _acquireCount;
 
   /// 初始化前台任务通道。app 启动时调用一次即可。
   Future<void> init() async {
@@ -44,6 +52,7 @@ class BackgroundKeepAliveService {
 
   /// 立即登记保活引用，系统权限和服务启动在后台串行执行。
   void acquire({String? notificationText}) {
+    _acquireCount++;
     _refCount++;
     if (_refCount == 1) {
       _schedule(() => _start(notificationText));

@@ -99,12 +99,14 @@ class _HomePageState extends State<HomePage> {
     _selectDestination(AppDestination.create);
   }
 
-  Widget? _bottomNavigation(BuildContext context) {
+  Widget _bottomNavigation(BuildContext context) {
     if (MediaQuery.viewInsetsOf(context).bottom == 0) {
       return StudioNavigationBar(
           selected: _destination, onSelected: _selectDestination);
     }
-    if (_destination != AppDestination.assistant) return null;
+    if (_destination != AppDestination.assistant) {
+      return const SizedBox.shrink();
+    }
     // Scaffold uses the taller of the keyboard and the bottom navigation slot.
     // Keep the composer anchored while the keyboard crosses the hidden bar.
     return SizedBox(
@@ -147,7 +149,8 @@ class _HomePageState extends State<HomePage> {
               : const SizedBox.shrink(),
         ],
       ),
-      bottomNavigationBar: _bottomNavigation(context),
+      // Keyboard metrics change every frame. Subscribe only the bar.
+      bottomNavigationBar: Builder(builder: _bottomNavigation),
     );
   }
 }

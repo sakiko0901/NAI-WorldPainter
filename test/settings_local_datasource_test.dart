@@ -5,6 +5,7 @@ import 'package:nai_huishi/core/constants/app_constants.dart';
 import 'package:nai_huishi/core/constants/api_constants.dart';
 import 'package:nai_huishi/data/datasources/local/settings_local_datasource.dart';
 import 'package:nai_huishi/domain/entities/generation_task.dart';
+import 'package:nai_huishi/domain/entities/official_novelai_profile.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -55,11 +56,9 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
       final datasource = SettingsLocalDatasource(prefs);
-      final endpoints = datasource.getEndpoints(ImageProviderType.novelAi);
+      final endpoint = datasource.getEndpoints(ImageProviderType.novelAi).single;
       await datasource.setEndpoints(ImageProviderType.novelAi, [
-        endpoints[0],
-        endpoints[1],
-        endpoints[2].copyWith(
+        endpoint.copyWith(
           baseUrl: baseUrl,
           streamEnabled: false,
           models: const [
@@ -71,7 +70,8 @@ void main() {
         ),
       ]);
       final restored = SettingsLocalDatasource(prefs)
-          .getEndpoints(ImageProviderType.novelAi)[2];
+          .getEndpoints(ImageProviderType.novelAi)
+          .single;
       expect(restored.models,
           [...ApiConstants.officialNovelAiModels, 'channel-model-vNext']);
       expect(restored.baseUrl, baseUrl);
@@ -85,27 +85,29 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     var datasource = SettingsLocalDatasource(prefs);
-    expect(datasource.getEndpoints(ImageProviderType.novelAi)[2].streamEnabled,
+    expect(
+        datasource
+            .getEndpoints(ImageProviderType.novelAi)
+            .single
+            .streamEnabled,
         isNull);
     for (final enabled in [false, true]) {
-      final endpoints = datasource.getEndpoints(ImageProviderType.novelAi);
+      final endpoint = datasource.getEndpoints(ImageProviderType.novelAi).single;
       await datasource.setEndpoints(ImageProviderType.novelAi, [
-        endpoints[0],
-        endpoints[1],
-        endpoints[2].copyWith(streamEnabled: enabled),
+        endpoint.copyWith(streamEnabled: enabled),
       ]);
       datasource = SettingsLocalDatasource(prefs);
-      final restored = datasource.getEndpoints(ImageProviderType.novelAi)[2];
+      final restored =
+          datasource.getEndpoints(ImageProviderType.novelAi).single;
       expect(restored.streamEnabled, enabled);
       // Editing another channel property must retain the saved preference.
       await datasource.setEndpoints(ImageProviderType.novelAi, [
-        endpoints[0],
-        endpoints[1],
         restored.copyWith(baseUrl: 'https://relay.example'),
       ]);
       expect(
           SettingsLocalDatasource(prefs)
-              .getEndpoints(ImageProviderType.novelAi)[2]
+              .getEndpoints(ImageProviderType.novelAi)
+              .single
               .streamEnabled,
           enabled);
     }
@@ -132,73 +134,131 @@ void main() {
     expect(reopened.getCharactersDraft(), original);
   });
 
-  test('NovelAI 旧活动端点迁移到固定 7877 槽位', () async {
+  test('NovelAI 迁移时移除 7877 与 ikun 并仅保留官方渠道', () async {
     SharedPreferences.setMockInitialValues({
       AppConstants.keyImageProviderNovelAiEndpoints: jsonEncode([
         {
-          'id': 'first',
-          'name': '首端点',
-          'base_url': 'https://first.example',
-          'api_key': 'first-key',
-          'models': ['first-model'],
+          'id': AppConstants.novelAiChatCompletionsEndpointId,
+          'name': '7877',
+          'protocol': AppConstants.novelAiChatCompletionsProtocol,
+          'base_url': 'https://7877.example',
+          'api_key': '7877-key',
+          'models': ['legacy-7877'],
         },
         {
-          'id': 'active',
-          'name': '活动端点',
-          'base_url': 'https://active.example',
-          'api_key': 'active-key',
-          'models': ['active-model'],
+          'id': AppConstants.novelAiImageGenerationsEndpointId,
+          'name': 'ikun',
+          'protocol': AppConstants.novelAiImageGenerationsProtocol,
+          'base_url': 'https://ikun.example',
+          'api_key': 'ikun-key',
+          'models': ['legacy-ikun'],
+        },
+        {
+          'id': AppConstants.novelAiOfficialEndpointId,
+          'name': 'NovelAI 自定义渠道',
+          'protocol': AppConstants.novelAiOfficialProtocol,
+          'base_url': 'https://relay.example/official/',
+          'api_key': '',
+          'models': ['nai-diffusion-5-full', 'custom-official'],
+          'stream_enabled': false,
         },
       ]),
-      AppConstants.keyImageProviderNovelAiActiveEndpointId: 'active',
+      AppConstants.keyImageProviderNovelAiActiveEndpointId:
+          AppConstants.novelAiImageGenerationsEndpointId,
+      AppConstants.keyImageProviderNovelAiActiveModel: 'legacy-ikun',
     });
     final datasource =
         SettingsLocalDatasource(await SharedPreferences.getInstance());
     final endpoints = datasource.getEndpoints(ImageProviderType.novelAi);
 
-    expect(endpoints, hasLength(3));
-    expect(endpoints[0].id, AppConstants.novelAiChatCompletionsEndpointId);
-    expect(endpoints[0].protocol, AppConstants.novelAiChatCompletionsProtocol);
-    expect(endpoints[0].name, '活动端点');
-    expect(endpoints[0].baseUrl, 'https://active.example');
-    expect(endpoints[0].models, ['active-model']);
-    expect(endpoints[1].id, AppConstants.novelAiImageGenerationsEndpointId);
-    expect(endpoints[1].protocol, AppConstants.novelAiImageGenerationsProtocol);
-    expect(endpoints[1].name, 'ikun');
-    expect(endpoints[1].baseUrl, isEmpty);
-    expect(endpoints[2].id, AppConstants.novelAiOfficialEndpointId);
-    expect(endpoints[2].protocol, AppConstants.novelAiOfficialProtocol);
-    expect(endpoints[2].models, ApiConstants.officialNovelAiModels);
+    expect(endpoints, hasLength(1));
+    final official = endpoints.single;
+    expect(official.id, AppConstants.novelAiOfficialEndpointId);
+    expect(official.protocol, AppConstants.novelAiOfficialProtocol);
+    expect(official.baseUrl, 'https://relay.example/official');
+    expect(official.name, 'NovelAI 自定义渠道');
+    expect(official.streamEnabled, isFalse);
+    expect(
+      official.models,
+      [...ApiConstants.officialNovelAiModels, 'custom-official'],
+    );
+    expect(official.profiles, hasLength(1));
+    expect(official.profiles.single.id, OfficialNovelAiProfile.defaultId);
+    expect(official.profiles.single.name, isEmpty);
+    expect(
+      official.profiles.single.baseUrl,
+      'https://relay.example/official',
+    );
+    expect(
+      datasource.getActiveEndpointId(ImageProviderType.novelAi),
+      AppConstants.novelAiOfficialEndpointId,
+    );
+    expect(
+      datasource.getActiveModel(ImageProviderType.novelAi),
+      ApiConstants.officialNovelAiModels.first,
+    );
   });
 
-  test('新配置默认使用 7877 原生中转站和推荐模型', () async {
+  test('新配置默认仅使用 NovelAI 官渠与默认配置项', () async {
     SharedPreferences.setMockInitialValues({});
     final datasource =
         SettingsLocalDatasource(await SharedPreferences.getInstance());
     final endpoints = datasource.getEndpoints(ImageProviderType.novelAi);
 
-    expect(endpoints.first.baseUrl, 'https://novelai.ikun114.top/');
-    expect(endpoints.first.models, ApiConstants.nativeNovelAiModels);
+    expect(endpoints, hasLength(1));
+    final official = endpoints.single;
+    expect(official.id, AppConstants.novelAiOfficialEndpointId);
+    expect(official.protocol, AppConstants.novelAiOfficialProtocol);
+    expect(official.name, 'NovelAI 官方');
+    expect(official.baseUrl, ApiConstants.officialImageBaseUrl);
+    expect(official.models, ApiConstants.officialNovelAiModels);
+    expect(official.profiles, hasLength(1));
+    expect(official.activeProfileId, OfficialNovelAiProfile.defaultId);
   });
 
-  test('NovelAI 写入时保留两个固定槽位及可编辑名称', () async {
+  test('NovelAI 支持多个自定义渠道名称、URL 与默认配置切换并持久化', () async {
     SharedPreferences.setMockInitialValues({});
-    final datasource =
-        SettingsLocalDatasource(await SharedPreferences.getInstance());
-    final endpoints = datasource.getEndpoints(ImageProviderType.novelAi);
+    final prefs = await SharedPreferences.getInstance();
+    final datasource = SettingsLocalDatasource(prefs);
+    final official = datasource.getEndpoints(ImageProviderType.novelAi).single;
 
-    await datasource.setEndpoints(ImageProviderType.novelAi, [
-      endpoints[0].copyWith(name: '可编辑的 7877'),
-      endpoints[1].copyWith(name: '可编辑的 ikun'),
-      endpoints[2],
+    final updated = official.withOfficialProfiles(
+      const [
+        OfficialNovelAiProfile(
+          id: OfficialNovelAiProfile.defaultId,
+          name: '主号',
+          baseUrl: ApiConstants.officialImageBaseUrl,
+        ),
+        OfficialNovelAiProfile(
+          id: 'backup-1',
+          name: '备用中转',
+          baseUrl: 'https://relay-a.example/nai/',
+        ),
+      ],
+      activeProfileId: 'backup-1',
+    );
+
+    await datasource.setEndpoints(ImageProviderType.novelAi, [updated]);
+
+    final reopened = SettingsLocalDatasource(prefs);
+    final saved = reopened.getEndpoints(ImageProviderType.novelAi);
+    expect(saved, hasLength(1));
+    expect(saved.single.activeProfileId, 'backup-1');
+    expect(saved.single.name, '备用中转');
+    expect(saved.single.baseUrl, 'https://relay-a.example/nai');
+    expect(saved.single.apiKey, isEmpty);
+    expect(saved.single.profiles, const [
+      OfficialNovelAiProfile(
+        id: OfficialNovelAiProfile.defaultId,
+        name: '主号',
+        baseUrl: ApiConstants.officialImageBaseUrl,
+      ),
+      OfficialNovelAiProfile(
+        id: 'backup-1',
+        name: '备用中转',
+        baseUrl: 'https://relay-a.example/nai',
+      ),
     ]);
-
-    final saved = datasource.getEndpoints(ImageProviderType.novelAi);
-    expect(saved.map((endpoint) => endpoint.id), ['7877', 'ikun', 'official']);
-    expect(saved.map((endpoint) => endpoint.protocol),
-        ['chat-completions', 'image-generations', 'official']);
-    expect(saved[0].name, '可编辑的 7877');
-    expect(saved[1].name, '可编辑的 ikun');
   });
 
   test('参考模式与批量数量会使用合法范围', () async {
@@ -223,27 +283,24 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final datasource = SettingsLocalDatasource(prefs);
-    final endpoints = datasource.getEndpoints(ImageProviderType.novelAi);
+    final endpoint = datasource.getEndpoints(ImageProviderType.novelAi).single;
     await datasource.setEndpoints(ImageProviderType.novelAi, [
-      endpoints[0],
-      endpoints[1],
-      endpoints[2].copyWith(baseUrl: 'https://relay.example/novelai/'),
+      endpoint.copyWith(baseUrl: 'https://relay.example/novelai/'),
     ]);
 
     final reopened = SettingsLocalDatasource(prefs);
     final saved = reopened.getEndpoints(ImageProviderType.novelAi);
-    expect(saved[2].baseUrl, 'https://relay.example/novelai');
-    expect(saved[2].protocol, AppConstants.novelAiOfficialProtocol);
-    expect(saved[2].apiKey, isEmpty);
+    expect(saved.single.baseUrl, 'https://relay.example/novelai');
+    expect(saved.single.protocol, AppConstants.novelAiOfficialProtocol);
+    expect(saved.single.apiKey, isEmpty);
 
     await reopened.setEndpoints(ImageProviderType.novelAi, [
-      saved[0],
-      saved[1],
-      saved[2].copyWith(baseUrl: '  '),
+      saved.single.copyWith(baseUrl: '  '),
     ]);
     expect(
       SettingsLocalDatasource(prefs)
-          .getEndpoints(ImageProviderType.novelAi)[2]
+          .getEndpoints(ImageProviderType.novelAi)
+          .single
           .baseUrl,
       ApiConstants.officialImageBaseUrl,
     );

@@ -9,6 +9,7 @@ import 'package:nai_huishi/data/datasources/remote/official_novelai_api_service.
 import 'package:nai_huishi/domain/entities/api_endpoint.dart';
 import 'package:nai_huishi/domain/entities/generation_task.dart';
 import 'package:nai_huishi/domain/entities/novelai_connection.dart';
+import 'package:nai_huishi/domain/entities/official_novelai_profile.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
 import 'package:nai_huishi/presentation/viewmodels/settings_viewmodel.dart';
 import 'package:nai_huishi/presentation/viewmodels/generation_viewmodel.dart';
@@ -17,6 +18,7 @@ import 'package:nai_huishi/presentation/widgets/api_endpoint_editor.dart';
 import 'package:nai_huishi/presentation/widgets/floating_toast.dart';
 import 'package:nai_huishi/presentation/widgets/frosted_surface.dart';
 import 'package:nai_huishi/presentation/widgets/studio_scaffold.dart';
+import 'package:uuid/uuid.dart';
 
 class ApiConfigPage extends StatefulWidget {
   const ApiConfigPage({super.key});
@@ -155,6 +157,51 @@ class _ProviderTabState extends State<_ProviderTab> {
     final endpoints = _vm.endpoints(provider);
     final activeId = _vm.activeEndpointId(provider);
     final activeModel = _vm.activeModel(provider);
+
+    if (provider == ImageProviderType.novelAi) {
+      if (endpoints.isEmpty) {
+        return ListView(
+          key: PageStorageKey('api-provider-${provider.name}'),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+              child: Text('官渠与 API Key',
+                  style: Theme.of(context).textTheme.labelLarge),
+            ),
+            FrostedSurface(
+              radius: 22,
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  '未找到 NovelAI 官渠配置，请稍后重试。',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant),
+                ),
+              ),
+            ),
+          ],
+        );
+      }
+      final officialEndpoint = endpoints
+              .where((endpoint) =>
+                  endpoint.id == AppConstants.novelAiOfficialEndpointId)
+              .firstOrNull ??
+          endpoints.first;
+      return ListView(
+        key: PageStorageKey('api-provider-${provider.name}'),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+        children: [
+          _OfficialNovelAiSection(
+            key: ValueKey(officialEndpoint.id),
+            endpoint: officialEndpoint,
+            isActive: officialEndpoint.id == activeId,
+            activeModel: activeModel,
+          ),
+        ],
+      );
+    }
+
     return ListView(
       key: PageStorageKey('api-provider-${provider.name}'),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
@@ -175,21 +222,13 @@ class _ProviderTabState extends State<_ProviderTab> {
                       indent: 16,
                       endIndent: 16,
                       color: FrostedTheme.of(context).border),
-                if (endpoints[i].id == AppConstants.novelAiOfficialEndpointId)
-                  _OfficialNovelAiCard(
-                    key: ValueKey(endpoints[i].id),
-                    endpoint: endpoints[i],
-                    isActive: endpoints[i].id == activeId,
-                    activeModel: activeModel,
-                  )
-                else
-                  _EndpointCard(
-                    key: ValueKey(endpoints[i].id),
-                    provider: provider,
-                    endpoint: endpoints[i],
-                    isActive: endpoints[i].id == activeId,
-                    activeModel: activeModel,
-                  ),
+                _EndpointCard(
+                  key: ValueKey(endpoints[i].id),
+                  provider: provider,
+                  endpoint: endpoints[i],
+                  isActive: endpoints[i].id == activeId,
+                  activeModel: activeModel,
+                ),
               ],
               if (endpoints.isEmpty)
                 Padding(
@@ -199,22 +238,20 @@ class _ProviderTabState extends State<_ProviderTab> {
                           color:
                               Theme.of(context).colorScheme.onSurfaceVariant)),
                 ),
-              if (provider != ImageProviderType.novelAi) ...[
-                if (endpoints.isNotEmpty)
-                  Divider(
-                      height: 1,
-                      indent: 16,
-                      endIndent: 16,
-                      color: FrostedTheme.of(context).border),
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: TextButton.icon(
-                    onPressed: () => _showEditDialog(context, provider, null),
-                    icon: const Icon(CupertinoIcons.plus, size: 18),
-                    label: const Text('添加中转站'),
-                  ),
+              if (endpoints.isNotEmpty)
+                Divider(
+                    height: 1,
+                    indent: 16,
+                    endIndent: 16,
+                    color: FrostedTheme.of(context).border),
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: TextButton.icon(
+                  onPressed: () => _showEditDialog(context, provider, null),
+                  icon: const Icon(CupertinoIcons.plus, size: 18),
+                  label: const Text('添加中转站'),
                 ),
-              ],
+              ),
             ],
           ),
         ),
@@ -223,12 +260,12 @@ class _ProviderTabState extends State<_ProviderTab> {
   }
 }
 
-class _OfficialNovelAiCard extends StatefulWidget {
+class _OfficialNovelAiSection extends StatefulWidget {
   final ApiEndpoint endpoint;
   final bool isActive;
   final String? activeModel;
 
-  const _OfficialNovelAiCard({
+  const _OfficialNovelAiSection({
     super.key,
     required this.endpoint,
     required this.isActive,
@@ -236,18 +273,61 @@ class _OfficialNovelAiCard extends StatefulWidget {
   });
 
   @override
-  State<_OfficialNovelAiCard> createState() => _OfficialNovelAiCardState();
+  State<_OfficialNovelAiSection> createState() =>
+      _OfficialNovelAiSectionState();
 }
 
-class _OfficialNovelAiCardState extends State<_OfficialNovelAiCard> {
-  bool _expanded = false;
+class _OfficialNovelAiSectionState extends State<_OfficialNovelAiSection> {
   bool _testing = false;
   bool _savingStreaming = false;
   String? _status;
   OfficialNovelAiAccount? _account;
+  Map<String, bool> _hasKeyByProfileId = const {};
+  int _keyLoadVersion = 0;
 
-  bool get _isCustom =>
-      NovelAiConnection.isCustomBaseUrl(widget.endpoint.baseUrl);
+  @override
+  void initState() {
+    super.initState();
+    _refreshKeyStatuses();
+  }
+
+  @override
+  void didUpdateWidget(covariant _OfficialNovelAiSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldActive = oldWidget.endpoint.effectiveActiveOfficialProfile;
+    final nextActive = widget.endpoint.effectiveActiveOfficialProfile;
+    if (oldActive.id != nextActive.id ||
+        oldActive.normalizedBaseUrl != nextActive.normalizedBaseUrl) {
+      _status = null;
+      _account = null;
+    }
+    if (oldWidget.endpoint.effectiveOfficialProfiles !=
+            widget.endpoint.effectiveOfficialProfiles ||
+        oldActive != nextActive) {
+      _refreshKeyStatuses();
+    }
+  }
+
+  Future<void> _refreshKeyStatuses() async {
+    if (!sl.isRegistered<OfficialNovelAiTokenStore>()) return;
+    final tokenStore = sl<OfficialNovelAiTokenStore>();
+    final profiles = widget.endpoint.effectiveOfficialProfiles;
+    final version = ++_keyLoadVersion;
+    final result = <String, bool>{};
+    for (final profile in profiles) {
+      try {
+        final token = await tokenStore.readForProfile(
+          profile.id,
+          profile.normalizedBaseUrl,
+        );
+        result[profile.id] = token != null && token.trim().isNotEmpty;
+      } catch (_) {
+        result[profile.id] = false;
+      }
+    }
+    if (!mounted || version != _keyLoadVersion) return;
+    setState(() => _hasKeyByProfileId = result);
+  }
 
   Future<void> _setStreaming(bool enabled) async {
     setState(() => _savingStreaming = true);
@@ -263,7 +343,8 @@ class _OfficialNovelAiCardState extends State<_OfficialNovelAiCard> {
     }
   }
 
-  Future<void> _activate(String model) async {
+  Future<void> _activateModel(String model) async {
+    final activeProfile = widget.endpoint.effectiveActiveOfficialProfile;
     await sl<SettingsViewModel>().setActive(
       ImageProviderType.novelAi,
       widget.endpoint.id,
@@ -274,21 +355,132 @@ class _OfficialNovelAiCardState extends State<_OfficialNovelAiCard> {
     }
     if (mounted) {
       showFloatingToast(
-          context, '已切换到 NovelAI ${_isCustom ? '自定义渠道' : '官方'} · $model',
+          context, '已切换到 ${activeProfile.displayName} · $model',
           icon: CupertinoIcons.checkmark_circle_fill);
     }
   }
 
-  Future<void> _editConnection() async {
+  Future<void> _switchProfile(OfficialNovelAiProfile profile) async {
+    final current = widget.endpoint.effectiveActiveOfficialProfile;
+    if (current.id == profile.id) return;
+    try {
+      final updated = widget.endpoint.withOfficialProfiles(
+        widget.endpoint.effectiveOfficialProfiles,
+        activeProfileId: profile.id,
+      );
+      await sl<SettingsViewModel>().updateEndpoint(
+        ImageProviderType.novelAi,
+        updated,
+      );
+      if (sl.isRegistered<GenerationViewModel>()) {
+        await sl<GenerationViewModel>().loadModels();
+      }
+      if (mounted) {
+        setState(() {
+          _status = null;
+          _account = null;
+        });
+        showFloatingToast(context, '已切换到 ${profile.displayName}',
+            icon: CupertinoIcons.checkmark_circle_fill);
+      }
+    } catch (_) {
+      if (mounted) showFloatingToast(context, '切换配置失败，请重试');
+    }
+  }
+
+  Future<void> _addProfile() async {
     final saved = await showDialog<bool>(
       context: context,
-      builder: (_) => _NovelAiConnectionDialog(endpoint: widget.endpoint),
+      builder: (_) => _NovelAiProfileDialog(endpoint: widget.endpoint),
     );
     if (saved == true && mounted) {
+      await _refreshKeyStatuses();
+      if (!mounted) return;
+      setState(() {
+        _status = '已添加并切换到新配置';
+        _account = null;
+      });
+      showFloatingToast(context, 'API Key 配置已添加',
+          icon: CupertinoIcons.checkmark_circle_fill);
+    }
+  }
+
+  Future<void> _editProfile(OfficialNovelAiProfile profile) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) =>
+          _NovelAiProfileDialog(endpoint: widget.endpoint, profile: profile),
+    );
+    if (saved == true && mounted) {
+      await _refreshKeyStatuses();
+      if (!mounted) return;
       setState(() {
         _status = '渠道配置已保存';
         _account = null;
       });
+      showFloatingToast(context, '渠道配置已保存',
+          icon: CupertinoIcons.checkmark_circle_fill);
+    }
+  }
+
+  Future<void> _deleteProfile(OfficialNovelAiProfile profile) async {
+    final profiles = widget.endpoint.effectiveOfficialProfiles;
+    if (profiles.length <= 1) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => ApiConfigDialog(
+        title: '删除 API Key 配置',
+        subtitle: '删除后将移除该配置及其保存的 API Key。',
+        content: Text('确定删除「${profile.displayName}」（${profile.normalizedBaseUrl}）？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      if (sl.isRegistered<OfficialNovelAiTokenStore>()) {
+        await sl<OfficialNovelAiTokenStore>().deleteForProfile(
+          profile.id,
+          profile.normalizedBaseUrl,
+        );
+      }
+      final remaining =
+          profiles.where((item) => item.id != profile.id).toList();
+      final wasActive =
+          widget.endpoint.effectiveActiveOfficialProfile.id == profile.id;
+      final nextActiveId =
+          wasActive ? remaining.first.id : widget.endpoint.activeProfileId;
+      await sl<SettingsViewModel>().updateEndpoint(
+        ImageProviderType.novelAi,
+        widget.endpoint.withOfficialProfiles(
+          remaining,
+          activeProfileId: nextActiveId,
+        ),
+      );
+      if (sl.isRegistered<GenerationViewModel>()) {
+        await sl<GenerationViewModel>().loadModels();
+      }
+      await _refreshKeyStatuses();
+      if (mounted) {
+        setState(() {
+          if (wasActive) {
+            _status = null;
+            _account = null;
+          }
+        });
+        showFloatingToast(context, '已删除 ${profile.displayName}',
+            icon: CupertinoIcons.checkmark_circle_fill);
+      }
+    } catch (_) {
+      if (mounted) showFloatingToast(context, '删除配置失败，请重试');
     }
   }
 
@@ -317,19 +509,22 @@ class _OfficialNovelAiCardState extends State<_OfficialNovelAiCard> {
   }
 
   Future<void> _test() async {
-    if (_isCustom) return;
+    final activeProfile = widget.endpoint.effectiveActiveOfficialProfile;
+    if (activeProfile.isCustomBaseUrl) return;
     setState(() {
       _testing = true;
       _status = null;
       _account = null;
     });
     try {
-      final token = await sl<OfficialNovelAiTokenStore>().read();
+      final token =
+          await sl<OfficialNovelAiTokenStore>().readForEndpoint(widget.endpoint);
       final stopwatch = Stopwatch()..start();
       final account =
           await sl<OfficialNovelAiApiService>().verifyToken(token ?? '');
       stopwatch.stop();
-      if (mounted && !_isCustom) {
+      if (mounted &&
+          !widget.endpoint.effectiveActiveOfficialProfile.isCustomBaseUrl) {
         setState(() {
           _account = account;
           _status = 'Token 有效 · ${stopwatch.elapsedMilliseconds}ms';
@@ -347,94 +542,342 @@ class _OfficialNovelAiCardState extends State<_OfficialNovelAiCard> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = FrostedTheme.of(context);
+    final profiles = widget.endpoint.effectiveOfficialProfiles;
+    final activeProfile = widget.endpoint.effectiveActiveOfficialProfile;
+
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ApiEndpointHeader(
-          onTap: () => setState(() => _expanded = !_expanded),
-          title: _isCustom ? 'NovelAI 自定义渠道' : 'NovelAI 官方',
-          url: _isCustom
-              ? widget.endpoint.baseUrl
-              : ApiConstants.officialImageBaseUrl,
-          active: widget.isActive,
-          expanded: _expanded,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+          child: Text('官渠与 API Key 配置', style: theme.textTheme.labelLarge),
         ),
-        if (_expanded)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  _isCustom
-                      ? '使用自定义 URL 与 API Key，适用于兼容 NovelAI 原生接口的中转平台。'
-                      : 'URL 留空时使用官方渠道，也可填写中转平台的 URL 与 API Key。',
-                  style: const TextStyle(fontSize: 12),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+        FrostedSurface(
+          radius: 22,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                child: Row(
                   children: [
-                    OutlinedButton.icon(
-                      onPressed: _testing ? null : _editConnection,
-                      icon: const Icon(CupertinoIcons.lock_fill, size: 16),
-                      label: const Text('设置 URL 与 API Key'),
-                    ),
-                    if (!_isCustom)
-                      OutlinedButton.icon(
-                        onPressed: _testing ? null : _test,
-                        icon: _testing
-                            ? const SizedBox.square(
-                                dimension: 16,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2))
-                            : const Icon(CupertinoIcons.wifi, size: 16),
-                        label: Text(_testing ? '验证中…' : '验证 Token'),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: glass.selection,
+                        borderRadius: BorderRadius.circular(12),
                       ),
+                      child: SizedBox.square(
+                        dimension: 38,
+                        child: Icon(
+                          CupertinoIcons.checkmark_circle_fill,
+                          size: 19,
+                          color: glass.onSelection,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            activeProfile.displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleSmall,
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            activeProfile.normalizedBaseUrl,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: glass.field,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: glass.border),
+                      ),
+                      child: Text(
+                        activeProfile.isCustomBaseUrl ? '自定义 URL' : '官方直连',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
                   ],
                 ),
-                if (_status != null) ...[
-                  const SizedBox(height: 10),
-                  Text(_status!,
-                      style: TextStyle(
-                          fontSize: 12,
-                          color: _account == null
-                              ? colors.onSurfaceVariant
-                              : colors.primary)),
-                ],
-                if (!_isCustom && _account != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                      [
-                        if (_account!.tier?.isNotEmpty == true)
-                          '套餐：${_account!.tier}',
-                        if (_account!.anlas != null) 'Anlas：${_account!.anlas}',
-                        if (_account!.v5UsagePercent != null)
-                          'V5 额度：${_account!.v5UsagePercent!.toStringAsFixed(1)}%',
-                      ].join(' · '),
-                      style: TextStyle(
-                          fontSize: 12, color: colors.onSurfaceVariant)),
-                ],
-                const SizedBox(height: 12),
-                SwitchListTile.adaptive(
-                  key: const ValueKey('novelai-streaming-switch'),
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('启用流式传输', style: TextStyle(fontSize: 14)),
-                  subtitle: Text(
-                    _isCustom
-                        ? '实时预览生成进度，需要中转平台支持流式传输。'
-                        : '实时预览生成进度；关闭后仅显示完成的图片。',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  value: widget.endpoint.streamEnabled ?? !_isCustom,
-                  onChanged: _savingStreaming ? null : _setStreaming,
+              ),
+              Divider(
+                  height: 1, indent: 16, endIndent: 16, color: glass.border),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'API Key 配置 · ${profiles.length}',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '点击切换',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                ApiModelList(
+              ),
+              for (final profile in profiles) ...[
+                Builder(builder: (context) {
+                  final isSelected = profile.id == activeProfile.id;
+                  final hasKey = _hasKeyByProfileId[profile.id] ?? false;
+                  return Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+                    child: Material(
+                      color:
+                          isSelected ? glass.selection : Colors.transparent,
+                      borderRadius: BorderRadius.circular(14),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        key: ValueKey('novelai-profile-${profile.id}'),
+                        onTap: () => _switchProfile(profile),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(10, 10, 6, 10),
+                          child: Row(
+                            children: [
+                              Icon(
+                                isSelected
+                                    ? CupertinoIcons.checkmark_circle_fill
+                                    : CupertinoIcons.circle,
+                                size: 19,
+                                color: isSelected
+                                    ? glass.onSelection
+                                    : colors.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        Text(
+                                          profile.displayName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: isSelected
+                                                ? FontWeight.w600
+                                                : FontWeight.w500,
+                                            color: isSelected
+                                                ? glass.onSelection
+                                                : colors.onSurface,
+                                          ),
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: isSelected
+                                                ? glass.onSelection
+                                                    .withValues(alpha: 0.12)
+                                                : glass.field,
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                          ),
+                                          child: Text(
+                                            hasKey ? '已配置 Key' : '未填 Key',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              color: isSelected
+                                                  ? glass.onSelection
+                                                  : colors.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      profile.normalizedBaseUrl,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: isSelected
+                                            ? glass.onSelection
+                                                .withValues(alpha: 0.78)
+                                            : colors.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                key: ValueKey(
+                                    'novelai-profile-edit-${profile.id}'),
+                                tooltip: '编辑配置',
+                                onPressed: _testing
+                                    ? null
+                                    : () => _editProfile(profile),
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints(
+                                    minWidth: 34, minHeight: 34),
+                                padding: EdgeInsets.zero,
+                                icon: Icon(
+                                  CupertinoIcons.pencil,
+                                  size: 17,
+                                  color: isSelected
+                                      ? glass.onSelection
+                                      : colors.onSurfaceVariant,
+                                ),
+                              ),
+                              if (profiles.length > 1)
+                                IconButton(
+                                  key: ValueKey(
+                                      'novelai-profile-delete-${profile.id}'),
+                                  tooltip: '删除配置',
+                                  onPressed: _testing
+                                      ? null
+                                      : () => _deleteProfile(profile),
+                                  visualDensity: VisualDensity.compact,
+                                  constraints: const BoxConstraints(
+                                      minWidth: 34, minHeight: 34),
+                                  padding: EdgeInsets.zero,
+                                  icon: Icon(
+                                    CupertinoIcons.trash,
+                                    size: 17,
+                                    color: isSelected
+                                        ? glass.onSelection
+                                        : colors.onSurfaceVariant,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              ],
+              if (!activeProfile.isCustomBaseUrl ||
+                  _status != null ||
+                  _account != null) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (!activeProfile.isCustomBaseUrl)
+                        OutlinedButton.icon(
+                          key: const ValueKey('novelai-verify-token'),
+                          onPressed: _testing ? null : _test,
+                          icon: _testing
+                              ? const SizedBox.square(
+                                  dimension: 16,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2))
+                              : const Icon(CupertinoIcons.wifi, size: 16),
+                          label: Text(_testing ? '验证中…' : '验证 Token'),
+                        ),
+                      if (_status != null) ...[
+                        if (!activeProfile.isCustomBaseUrl)
+                          const SizedBox(height: 10),
+                        Text(_status!,
+                            style: TextStyle(
+                                fontSize: 12,
+                                color: _account == null
+                                    ? colors.onSurfaceVariant
+                                    : colors.primary)),
+                      ],
+                      if (!activeProfile.isCustomBaseUrl &&
+                          _account != null) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                            [
+                              if (_account!.tier?.isNotEmpty == true)
+                                '套餐：${_account!.tier}',
+                              if (_account!.anlas != null)
+                                'Anlas：${_account!.anlas}',
+                              if (_account!.v5UsagePercent != null)
+                                'V5 额度：${_account!.v5UsagePercent!.toStringAsFixed(1)}%',
+                            ].join(' · '),
+                            style: TextStyle(
+                                fontSize: 12, color: colors.onSurfaceVariant)),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+              Divider(
+                  height: 1, indent: 16, endIndent: 16, color: glass.border),
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: TextButton.icon(
+                  key: const ValueKey('novelai-add-profile'),
+                  onPressed: _testing ? null : _addProfile,
+                  icon: const Icon(CupertinoIcons.plus, size: 18),
+                  label: const Text('添加 API Key 配置'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+          child: Text('渠道设置与模型', style: theme.textTheme.labelLarge),
+        ),
+        FrostedSurface(
+          radius: 22,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SwitchListTile.adaptive(
+                key: const ValueKey('novelai-streaming-switch'),
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                title: const Text('启用流式传输', style: TextStyle(fontSize: 14)),
+                subtitle: Text(
+                  activeProfile.isCustomBaseUrl
+                      ? '实时预览生成进度，需要对应 URL 平台支持流式传输。'
+                      : '实时预览生成进度；关闭后仅显示完成的图片。',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                value: widget.endpoint.streamEnabled ??
+                    !activeProfile.isCustomBaseUrl,
+                onChanged: _savingStreaming ? null : _setStreaming,
+              ),
+              Divider(
+                  height: 1, indent: 16, endIndent: 16, color: glass.border),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: ApiModelList(
                   models: widget.endpoint.models,
                   activeModel: widget.isActive ? widget.activeModel : null,
-                  onSelected: _activate,
+                  onSelected: _activateModel,
                   action: TextButton.icon(
                     key: const ValueKey('novelai-add-model'),
                     icon: const Icon(CupertinoIcons.plus, size: 16),
@@ -442,9 +885,10 @@ class _OfficialNovelAiCardState extends State<_OfficialNovelAiCard> {
                     onPressed: _addModel,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
+        ),
       ],
     );
   }
@@ -513,41 +957,50 @@ class _NovelAiModelDialogState extends State<_NovelAiModelDialog> {
       );
 }
 
-class _NovelAiConnectionDialog extends StatefulWidget {
+class _NovelAiProfileDialog extends StatefulWidget {
   final ApiEndpoint endpoint;
+  final OfficialNovelAiProfile? profile;
 
-  const _NovelAiConnectionDialog({required this.endpoint});
+  const _NovelAiProfileDialog({required this.endpoint, this.profile});
 
   @override
-  State<_NovelAiConnectionDialog> createState() =>
-      _NovelAiConnectionDialogState();
+  State<_NovelAiProfileDialog> createState() => _NovelAiProfileDialogState();
 }
 
-class _NovelAiConnectionDialogState extends State<_NovelAiConnectionDialog> {
+class _NovelAiProfileDialogState extends State<_NovelAiProfileDialog> {
   final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _name;
   late final TextEditingController _url;
   final _key = TextEditingController();
   late String _credentialUrl;
-  bool _loadingKey = true;
+  late bool _loadingKey;
+  bool _loadedFromStorage = false;
+  bool _showKey = false;
   bool _saving = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    final custom = NovelAiConnection.isCustomBaseUrl(widget.endpoint.baseUrl);
-    _url = TextEditingController(text: custom ? widget.endpoint.baseUrl : '');
+    final existing = widget.profile;
+    _name = TextEditingController(text: existing?.name ?? '');
+    final custom = existing != null && existing.isCustomBaseUrl;
+    _url = TextEditingController(text: custom ? existing.baseUrl : '');
     _credentialUrl = NovelAiConnection.normalizeBaseUrl(_url.text);
-    _loadKey(_credentialUrl);
+    _loadingKey = existing != null;
+    if (existing != null) {
+      _loadKey(existing.id, _credentialUrl);
+    }
   }
 
-  Future<void> _loadKey(String baseUrl) async {
+  Future<void> _loadKey(String profileId, String baseUrl) async {
     try {
-      final value =
-          await sl<OfficialNovelAiTokenStore>().readForBaseUrl(baseUrl);
+      final value = await sl<OfficialNovelAiTokenStore>()
+          .readForProfile(profileId, baseUrl);
       if (!mounted || baseUrl != _credentialUrl) return;
       setState(() {
         _key.text = value ?? '';
+        _loadedFromStorage = (value ?? '').isNotEmpty;
         _loadingKey = false;
       });
     } catch (_) {
@@ -562,13 +1015,27 @@ class _NovelAiConnectionDialogState extends State<_NovelAiConnectionDialog> {
   void _urlChanged(String value) {
     final baseUrl = NovelAiConnection.normalizeBaseUrl(value);
     if (baseUrl == _credentialUrl) return;
+    final existing = widget.profile;
+    if (existing == null) {
+      setState(() {
+        _credentialUrl = baseUrl;
+        _error = null;
+      });
+      return;
+    }
+    final shouldReload = _loadedFromStorage || _key.text.trim().isEmpty;
     setState(() {
       _credentialUrl = baseUrl;
-      _key.clear();
+      if (shouldReload) {
+        _key.clear();
+        _loadedFromStorage = false;
+        _loadingKey = true;
+      }
       _error = null;
-      _loadingKey = true;
     });
-    _loadKey(baseUrl);
+    if (shouldReload) {
+      _loadKey(existing.id, baseUrl);
+    }
   }
 
   Future<void> _save() async {
@@ -578,16 +1045,38 @@ class _NovelAiConnectionDialogState extends State<_NovelAiConnectionDialog> {
       _error = null;
     });
     try {
+      final existing = widget.profile;
       final baseUrl = NovelAiConnection.normalizeBaseUrl(_url.text);
-      await sl<OfficialNovelAiTokenStore>().writeForBaseUrl(baseUrl, _key.text);
+      final profileId = existing?.id ?? const Uuid().v4();
+      final tokenStore = sl<OfficialNovelAiTokenStore>();
+      await tokenStore.writeForProfile(profileId, baseUrl, _key.text);
+      if (existing != null &&
+          existing.id != OfficialNovelAiProfile.defaultId &&
+          existing.normalizedBaseUrl != baseUrl) {
+        await tokenStore.deleteForProfile(
+          existing.id,
+          existing.normalizedBaseUrl,
+        );
+      }
+      final nextProfile = OfficialNovelAiProfile(
+        id: profileId,
+        name: _name.text.trim(),
+        baseUrl: baseUrl,
+      );
+      final currentProfiles = widget.endpoint.effectiveOfficialProfiles;
+      final updatedProfiles = existing == null
+          ? [...currentProfiles, nextProfile]
+          : [
+              for (final item in currentProfiles)
+                item.id == existing.id ? nextProfile : item,
+            ];
+      final nextActiveId =
+          existing == null ? profileId : widget.endpoint.activeProfileId;
       await sl<SettingsViewModel>().updateEndpoint(
         ImageProviderType.novelAi,
-        widget.endpoint.copyWith(
-          baseUrl: baseUrl,
-          apiKey: '',
-          name: NovelAiConnection.isCustomBaseUrl(baseUrl)
-              ? 'NovelAI 自定义渠道'
-              : 'NovelAI 官方',
+        widget.endpoint.withOfficialProfiles(
+          updatedProfiles,
+          activeProfileId: nextActiveId,
         ),
       );
       if (sl.isRegistered<GenerationViewModel>()) {
@@ -606,6 +1095,7 @@ class _NovelAiConnectionDialogState extends State<_NovelAiConnectionDialog> {
 
   @override
   void dispose() {
+    _name.dispose();
     _url.dispose();
     _key.dispose();
     super.dispose();
@@ -615,71 +1105,102 @@ class _NovelAiConnectionDialogState extends State<_NovelAiConnectionDialog> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final custom = NovelAiConnection.isCustomBaseUrl(_url.text);
-    return ApiConfigDialog(
-      title: 'NovelAI 渠道配置',
-      content: SingleChildScrollView(
-        child: Form(
-          key: _formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextFormField(
-                key: const ValueKey('novelai-channel-url'),
-                controller: _url,
-                readOnly: _saving,
-                keyboardType: TextInputType.url,
-                autocorrect: false,
-                enableSuggestions: false,
-                onChanged: _urlChanged,
-                validator: (value) =>
-                    NovelAiConnection.validateBaseUrl(value ?? ''),
-                decoration: InputDecoration(
-                  labelText: 'URL（可选）',
-                  hintText: ApiConstants.officialImageBaseUrl,
-                  hintStyle:
-                      TextStyle(color: colors.onSurface.withValues(alpha: .35)),
-                  helperText: '留空使用 NovelAI 官方渠道',
+    final isEdit = widget.profile != null;
+    return PopScope(
+      canPop: !_saving,
+      child: ApiConfigDialog(
+        title: isEdit ? '编辑 API Key 配置' : '添加 API Key 配置',
+        content: SingleChildScrollView(
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextFormField(
+                  key: const ValueKey('novelai-profile-name'),
+                  controller: _name,
+                  readOnly: _saving,
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(
+                    labelText: '渠道名称（可选）',
+                    hintText: '例如：主号、备用号、中转站',
+                    hintStyle:
+                        TextStyle(color: colors.onSurface.withValues(alpha: .35)),
+                    helperText: '留空将根据 URL 自动显示默认渠道名称',
+                    helperMaxLines: 2,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                key: const ValueKey('novelai-channel-key'),
-                controller: _key,
-                readOnly: _saving || _loadingKey,
-                obscureText: true,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: InputDecoration(
-                  labelText:
-                      custom ? 'API Key' : 'API Key / Persistent API Token',
-                  helperText: _loadingKey
-                      ? '读取当前渠道的 API Key…'
-                      : custom
-                          ? '填写该中转平台的 API Key'
-                          : '填写 NovelAI 官方的 Persistent API Token',
-                  helperMaxLines: 2,
+                const SizedBox(height: 16),
+                TextFormField(
+                  key: const ValueKey('novelai-channel-url'),
+                  controller: _url,
+                  readOnly: _saving,
+                  keyboardType: TextInputType.url,
+                  textInputAction: TextInputAction.next,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  onChanged: _urlChanged,
+                  validator: (value) =>
+                      NovelAiConnection.validateBaseUrl(value ?? ''),
+                  decoration: InputDecoration(
+                    labelText: 'URL（可选）',
+                    hintText: ApiConstants.officialImageBaseUrl,
+                    hintStyle:
+                        TextStyle(color: colors.onSurface.withValues(alpha: .35)),
+                    helperText: '留空使用 NovelAI 官方地址，也可填写兼容官渠协议的中转 URL',
+                    helperMaxLines: 2,
+                  ),
                 ),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(_error!,
-                    style: TextStyle(color: colors.error, fontSize: 12)),
+                const SizedBox(height: 16),
+                TextFormField(
+                  key: const ValueKey('novelai-channel-key'),
+                  controller: _key,
+                  readOnly: _saving || _loadingKey,
+                  obscureText: !_showKey,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  onChanged: (_) => _loadedFromStorage = false,
+                  decoration: InputDecoration(
+                    labelText:
+                        custom ? 'API Key' : 'API Key / Persistent API Token',
+                    helperText: _loadingKey
+                        ? '读取当前配置的 API Key…'
+                        : custom
+                            ? '填写该 URL 对应的 API Key'
+                            : '填写 NovelAI 官方的 Persistent API Token',
+                    helperMaxLines: 2,
+                    suffixIcon: IconButton(
+                      tooltip: _showKey ? '隐藏 API Key' : '显示 API Key',
+                      onPressed: () => setState(() => _showKey = !_showKey),
+                      icon: Icon(
+                          _showKey
+                              ? CupertinoIcons.eye_slash
+                              : CupertinoIcons.eye,
+                          size: 18),
+                    ),
+                  ),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 12),
+                  Text(_error!,
+                      style: TextStyle(color: colors.error, fontSize: 12)),
+                ],
               ],
-            ],
+            ),
           ),
         ),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: _saving || _loadingKey ? null : _save,
+            child: Text(_saving ? '保存中…' : '保存'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context, false),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: _saving || _loadingKey ? null : _save,
-          child: Text(_saving ? '保存中…' : '保存'),
-        ),
-      ],
     );
   }
 }
@@ -707,16 +1228,8 @@ class _EndpointCardState extends State<_EndpointCard> {
   bool _isTesting = false;
   String? _testStatus;
 
-  String _displayName(ApiEndpoint endpoint) {
-    if (widget.provider != ImageProviderType.novelAi) {
-      return endpoint.name.isEmpty ? '未命名' : endpoint.name;
-    }
-    return switch (endpoint.id) {
-      AppConstants.novelAiChatCompletionsEndpointId => '7877',
-      AppConstants.novelAiImageGenerationsEndpointId => 'ikun',
-      _ => endpoint.name.isEmpty ? '未命名' : endpoint.name,
-    };
-  }
+  String _displayName(ApiEndpoint endpoint) =>
+      endpoint.name.isEmpty ? '未命名' : endpoint.name;
 
   Future<void> _runTest() async {
     setState(() {

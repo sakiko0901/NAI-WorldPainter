@@ -5,7 +5,7 @@ import 'package:nai_huishi/presentation/app_theme.dart';
 /// assistant replies: renders headings, bold/italic, inline code pills
 /// (e.g. Danbooru tags), fenced code blocks, blockquotes, and true hanging-
 /// indent bullet/ordered lists without breaking underscores in Danbooru tags.
-class ChatMarkdownText extends StatelessWidget {
+class ChatMarkdownText extends StatefulWidget {
   final String text;
   final TextStyle baseStyle;
   final bool editorialSerif;
@@ -18,30 +18,50 @@ class ChatMarkdownText extends StatelessWidget {
   });
 
   @override
+  State<ChatMarkdownText> createState() => _ChatMarkdownTextState();
+}
+
+class _ChatMarkdownTextState extends State<ChatMarkdownText> {
+  // Reuse only this mounted reply's unchanged blocks. Replacing SelectableText
+  // for each token also rebuilds its selection and editing infrastructure.
+  final _rendered = <(Object, Widget)>[];
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _rendered.clear();
+  }
+
+  @override
+  void didUpdateWidget(ChatMarkdownText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.baseStyle != widget.baseStyle ||
+        oldWidget.editorialSerif != widget.editorialSerif) {
+      _rendered.clear();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) return const SizedBox.shrink();
+    final trimmed = widget.text.trim();
+    if (trimmed.isEmpty) {
+      _rendered.clear();
+      return const SizedBox.shrink();
+    }
 
     final theme = Theme.of(context);
     final glass = FrostedTheme.of(context);
     final isCoffeePaper = glass.appearanceMode == AppearanceMode.coffeePaper;
-    final proseStyle = editorialSerif
-        ? baseStyle.copyWith(
+    final proseStyle = widget.editorialSerif
+        ? widget.baseStyle.copyWith(
             fontFamily: 'sans-serif',
             fontFamilyFallback: zhFallback,
           )
-        : baseStyle;
+        : widget.baseStyle;
 
     final blocks = _parseBlocks(trimmed);
-    if (blocks.length == 1 && blocks.first is _ParagraphBlock) {
-      return _buildRichSelectable(
-        context,
-        (blocks.first as _ParagraphBlock).text,
-        proseStyle,
-        theme,
-        glass,
-        isCoffeePaper,
-      );
+    if (_rendered.length > blocks.length) {
+      _rendered.removeRange(blocks.length, _rendered.length);
     }
 
     final children = <Widget>[];
@@ -55,7 +75,12 @@ class ChatMarkdownText extends StatelessWidget {
           height: headingGap ? 14 : (compact ? 6 : 10),
         ));
       }
-      children.add(switch (block) {
+      final signature = block.signature;
+      if (i < _rendered.length && _rendered[i].$1 == signature) {
+        children.add(_rendered[i].$2);
+        continue;
+      }
+      final rendered = switch (block) {
         _HeadingBlock(:final level, :final text) => _buildRichSelectable(
             context,
             text,
@@ -170,9 +195,18 @@ class ChatMarkdownText extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Divider(height: 1, color: glass.border),
           ),
-      });
+      };
+      if (i == _rendered.length) {
+        _rendered.add((signature, rendered));
+      } else {
+        _rendered[i] = (signature, rendered);
+      }
+      children.add(rendered);
     }
 
+    if (blocks.length == 1 && blocks.first is _ParagraphBlock) {
+      return children.single;
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -194,7 +228,7 @@ class ChatMarkdownText extends StatelessWidget {
       theme: theme,
       glass: glass,
       isCoffeePaper: isCoffeePaper,
-      mixedLatinSerif: editorialSerif,
+      mixedLatinSerif: widget.editorialSerif,
     );
     return SelectableText.rich(
       TextSpan(style: style, children: spans),
@@ -209,6 +243,19 @@ class ChatMarkdownText extends StatelessWidget {
 
 sealed class _MarkdownBlock {
   const _MarkdownBlock();
+
+  Object get signature => switch (this) {
+        _HeadingBlock(:final level, :final text) => (level, text),
+        _ParagraphBlock(:final text) => text,
+        _ListItemBlock(:final marker, :final text, :final indent) => (
+            marker,
+            text,
+            indent
+          ),
+        _CodeBlock(:final language, :final code) => (language, code),
+        _BlockquoteBlock(:final text) => (text,),
+        _DividerBlock() => _DividerBlock,
+      };
 }
 
 class _HeadingBlock extends _MarkdownBlock {

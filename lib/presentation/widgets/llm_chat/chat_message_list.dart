@@ -27,7 +27,9 @@ class ChatMessageList extends StatefulWidget {
 }
 
 class _ChatMessageListState extends State<ChatMessageList> {
-  final _scrollController = ScrollController();
+  final _scrollController = ScrollController(keepScrollOffset: false);
+  static const _tailKey = ValueKey('chat-live-tail');
+  int _tailStart = 0;
   late List<LlmMessage> _messages;
   String? _sessionId;
   bool _loading = false;
@@ -52,7 +54,15 @@ class _ChatMessageListState extends State<ChatMessageList> {
     _messages = widget.vm.messages;
     _sessionId = widget.vm.activeSessionId;
     _loading = widget.vm.isLoading;
+    _setHistoryAnchor();
     _readActions();
+  }
+
+  void _setHistoryAnchor() {
+    // Keep short conversations top aligned. In a long session lay older
+    // messages out upwards from a fixed point before the latest turn.
+    // Appends then grow downwards without moving the reader's current row.
+    _tailStart = !_loading && _messages.length > 12 ? _messages.length - 2 : 0;
   }
 
   void _readActions() {
@@ -88,8 +98,6 @@ class _ChatMessageListState extends State<ChatMessageList> {
   }
 
   void _onVmChanged() {
-    // The VM getter copies the list: read it once per notification, never from
-    // itemBuilder. Compare identity, not Equatable's recursive message equality.
     final next = widget.vm.messages;
     final sessionId = widget.vm.activeSessionId;
     final loading = widget.vm.isLoading;
@@ -99,9 +107,7 @@ class _ChatMessageListState extends State<ChatMessageList> {
     _readActions();
     final actionsChanged = !identical(previousUndo, _undoMessage) ||
         previousParent != _parentSessionId;
-    final messagesChanged = next.length != _messages.length ||
-        Iterable<int>.generate(next.length)
-            .any((i) => !identical(next[i], _messages[i]));
+    final messagesChanged = _messagesChanged(next);
     if (!sessionChanged &&
         !messagesChanged &&
         !actionsChanged &&
@@ -120,11 +126,27 @@ class _ChatMessageListState extends State<ChatMessageList> {
         _unreadCount += next.length - _messages.length;
       }
     }
+    final resetAnchor = sessionChanged ||
+        _loading != loading ||
+        _messages.isEmpty ||
+        next.length <= _tailStart;
     _messages = next;
     _sessionId = sessionId;
     _loading = loading;
+    if (resetAnchor) _setHistoryAnchor();
     if (widget.active) setState(() {});
     _scheduleFollow();
+  }
+
+  bool _messagesChanged(List<LlmMessage> next) {
+    if (identical(next, _messages)) return false;
+    if (next.length != _messages.length) return true;
+    // The streaming placeholder is usually last. Compare object identity so
+    // timeline-only and interaction-only updates are not dropped.
+    for (var i = next.length - 1; i >= 0; i--) {
+      if (!identical(next[i], _messages[i])) return true;
+    }
+    return false;
   }
 
   void _scheduleFollow() {
@@ -255,34 +277,40 @@ class _ChatMessageListState extends State<ChatMessageList> {
         },
         child: NotificationListener<ScrollNotification>(
           onNotification: _onScroll,
-          child: ListView.builder(
+          child: CustomScrollView(
             key: ValueKey((widget.vm, _sessionId)),
             controller: _scrollController,
-            padding: EdgeInsets.fromLTRB(
-                12, widget.insets.top, 12, widget.insets.bottom),
-            itemCount: _messages.length,
-            itemBuilder: (context, index) {
-              final message = _messages[index];
-              return _MessageItem(
-                key: ValueKey((
-                  message.sessionId,
-                  message.id ?? message.createdAt,
-                  message.role
-                )),
-                vm: widget.vm,
-                message: message,
-                index: index,
-                canUndo: _undoMessage != null &&
-                    message.role == LlmMessageRole.assistant &&
-                    message.sessionId == _undoMessage!.sessionId &&
-                    (message.id != null
-                        ? message.id == _undoMessage!.id
-                        : message.createdAt == _undoMessage!.createdAt),
-                parentSessionId: message.role == LlmMessageRole.assistant
-                    ? _parentSessionId
-                    : null,
-              );
-            },
+            center: _tailKey,
+            anchor: _tailStart == 0 ? 0 : 1,
+            semanticChildCount: _messages.length,
+            slivers: [
+              if (_tailStart > 0)
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(12, widget.insets.top, 12, 0),
+                  sliver: SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (_, i) => _messageItem(_tailStart - 1 - i),
+                      childCount: _tailStart,
+                      semanticIndexCallback: (_, i) => _tailStart - 1 - i,
+                    ),
+                  ),
+                ),
+              SliverPadding(
+                key: _tailKey,
+                padding: EdgeInsets.fromLTRB(
+                    12,
+                    _tailStart == 0 ? widget.insets.top : 0,
+                    12,
+                    widget.insets.bottom),
+                sliver: SliverList(
+                  delegate: SliverChildBuilderDelegate(
+                    (_, i) => _messageItem(_tailStart + i),
+                    childCount: _messages.length - _tailStart,
+                    semanticIndexOffset: _tailStart,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -331,6 +359,25 @@ class _ChatMessageListState extends State<ChatMessageList> {
           ),
         ),
     ]);
+  }
+
+  Widget _messageItem(int index) {
+    final message = _messages[index];
+    return _MessageItem(
+      key: ValueKey(
+          (message.sessionId, message.id ?? message.createdAt, message.role)),
+      vm: widget.vm,
+      message: message,
+      index: index,
+      canUndo: _undoMessage != null &&
+          message.role == LlmMessageRole.assistant &&
+          message.sessionId == _undoMessage!.sessionId &&
+          (message.id != null
+              ? message.id == _undoMessage!.id
+              : message.createdAt == _undoMessage!.createdAt),
+      parentSessionId:
+          message.role == LlmMessageRole.assistant ? _parentSessionId : null,
+    );
   }
 }
 

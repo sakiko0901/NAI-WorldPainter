@@ -10,6 +10,7 @@ import 'package:nai_huishi/domain/entities/llm_profile_role.dart';
 import 'package:nai_huishi/domain/entities/llm_provider.dart';
 import 'package:nai_huishi/domain/entities/llm_role_binding.dart';
 import 'package:nai_huishi/domain/entities/novelai_connection.dart';
+import 'package:nai_huishi/domain/entities/official_novelai_profile.dart';
 
 class SettingsLocalDatasource {
   final SharedPreferences _prefs;
@@ -533,7 +534,7 @@ class SettingsLocalDatasource {
   }
 
   /// 读取某个 provider 的中转站列表。
-  /// NovelAI 固定保留 7877、ikun 与官方三个槽位，并将既有 active（或首个）端点迁入 7877。
+  /// NovelAI 仅保留官方协议单个槽位，丢弃旧版 7877 / ikun 渠道。
   /// 其他 provider 保持旧有的可变中转站行为。
   List<ApiEndpoint> getEndpoints(ImageProviderType p) {
     final keys = _keysFor(p);
@@ -557,14 +558,20 @@ class SettingsLocalDatasource {
           keys.endpoints,
           jsonEncode(fixedEndpoints.map((e) => e.toJson()).toList()),
         );
-        final activeId = _prefs.getString(keys.activeId);
-        final active =
-            fixedEndpoints.where((endpoint) => endpoint.id == activeId);
-        if (active.isEmpty) {
-          final fallback = fixedEndpoints.first;
-          _prefs.setString(keys.activeId, fallback.id);
-          if (fallback.models.isNotEmpty) {
-            _prefs.setString(keys.activeModel, fallback.models.first);
+      }
+      final activeId = _prefs.getString(keys.activeId);
+      if (activeId != AppConstants.novelAiOfficialEndpointId) {
+        _prefs.setString(
+          keys.activeId,
+          AppConstants.novelAiOfficialEndpointId,
+        );
+        final currentModel = _prefs.getString(keys.activeModel);
+        final models = fixedEndpoints.first.models;
+        if (currentModel == null ||
+            currentModel.trim().isEmpty ||
+            !models.contains(currentModel)) {
+          if (models.isNotEmpty) {
+            _prefs.setString(keys.activeModel, models.first);
           } else {
             _prefs.remove(keys.activeModel);
           }
@@ -588,59 +595,61 @@ class SettingsLocalDatasource {
   }
 
   List<ApiEndpoint> _normalizeNovelAiEndpoints(List<ApiEndpoint> endpoints) {
-    ApiEndpoint? oldChat;
-    if (endpoints.isNotEmpty) {
-      final activeId = _prefs
-          .getString(AppConstants.keyImageProviderNovelAiActiveEndpointId);
-      final active = endpoints.where((endpoint) => endpoint.id == activeId);
-      oldChat = active.isNotEmpty ? active.first : endpoints.first;
-    } else {
-      oldChat = _migrateLegacy(ImageProviderType.novelAi);
+    final byId = endpoints.where(
+      (endpoint) => endpoint.id == AppConstants.novelAiOfficialEndpointId,
+    );
+    final byProtocol = endpoints.where(
+      (endpoint) => endpoint.protocol == AppConstants.novelAiOfficialProtocol,
+    );
+    final existingOfficial = byId.isNotEmpty
+        ? byId.first
+        : (byProtocol.isNotEmpty ? byProtocol.first : null);
+
+    final rawProfiles = existingOfficial != null &&
+            existingOfficial.profiles.isNotEmpty
+        ? existingOfficial.profiles
+        : [
+            OfficialNovelAiProfile(
+              id: OfficialNovelAiProfile.defaultId,
+              name: OfficialNovelAiProfile.normalizeLegacyName(
+                existingOfficial?.name ?? '',
+              ),
+              baseUrl: NovelAiConnection.normalizeBaseUrl(
+                existingOfficial?.baseUrl ?? '',
+              ),
+            ),
+          ];
+    final seenProfileIds = <String>{};
+    final profiles = <OfficialNovelAiProfile>[];
+    for (final profile in rawProfiles) {
+      final trimmedId = profile.id.trim();
+      if (trimmedId.isEmpty || !seenProfileIds.add(trimmedId)) continue;
+      profiles.add(OfficialNovelAiProfile(
+        id: trimmedId,
+        name: profile.name.trim(),
+        baseUrl: profile.normalizedBaseUrl,
+      ));
+    }
+    if (profiles.isEmpty) {
+      profiles.add(
+        const OfficialNovelAiProfile(id: OfficialNovelAiProfile.defaultId),
+      );
     }
 
-    final chats = endpoints.where((endpoint) =>
-        endpoint.id == AppConstants.novelAiChatCompletionsEndpointId);
-    final images = endpoints.where((endpoint) =>
-        endpoint.id == AppConstants.novelAiImageGenerationsEndpointId);
-    final officials = endpoints.where(
-        (endpoint) => endpoint.id == AppConstants.novelAiOfficialEndpointId);
-    final existingChat = chats.isNotEmpty ? chats.first : null;
-    final existingImage = images.isNotEmpty ? images.first : null;
-    final existingOfficial = officials.isNotEmpty ? officials.first : null;
-    final chatSource = existingChat ?? oldChat;
-    final chatBaseUrl = chatSource?.baseUrl.isNotEmpty == true
-        ? chatSource!.baseUrl
-        : ApiConstants.defaultBaseUrl;
+    final rawActiveProfileId = existingOfficial?.activeProfileId?.trim();
+    final matchedActive = rawActiveProfileId != null &&
+            rawActiveProfileId.isNotEmpty
+        ? profiles.where((profile) => profile.id == rawActiveProfileId)
+        : const <OfficialNovelAiProfile>[];
+    final activeProfile =
+        matchedActive.isNotEmpty ? matchedActive.first : profiles.first;
 
     return [
       ApiEndpoint(
-        id: AppConstants.novelAiChatCompletionsEndpointId,
-        name: chatSource?.name.isNotEmpty == true ? chatSource!.name : '7877',
-        protocol: AppConstants.novelAiChatCompletionsProtocol,
-        baseUrl: chatBaseUrl,
-        apiKey: chatSource?.apiKey ?? '',
-        models: chatSource?.models.isNotEmpty == true
-            ? chatSource!.models
-            : ApiConstants.nativeNovelAiModels,
-      ),
-      ApiEndpoint(
-        id: AppConstants.novelAiImageGenerationsEndpointId,
-        name: existingImage?.name.isNotEmpty == true
-            ? existingImage!.name
-            : 'ikun',
-        protocol: AppConstants.novelAiImageGenerationsProtocol,
-        baseUrl: existingImage?.baseUrl ?? '',
-        apiKey: existingImage?.apiKey ?? '',
-        models: existingImage?.models ?? const [],
-      ),
-      ApiEndpoint(
         id: AppConstants.novelAiOfficialEndpointId,
-        name: existingOfficial?.name.isNotEmpty == true
-            ? existingOfficial!.name
-            : 'NovelAI 官方',
+        name: activeProfile.displayName,
         protocol: AppConstants.novelAiOfficialProtocol,
-        baseUrl:
-            NovelAiConnection.normalizeBaseUrl(existingOfficial?.baseUrl ?? ''),
+        baseUrl: activeProfile.normalizedBaseUrl,
         apiKey: '',
         models: <String>{
           ...ApiConstants.officialNovelAiModels,
@@ -648,6 +657,8 @@ class SettingsLocalDatasource {
             if (model.trim().isNotEmpty) model.trim(),
         }.toList(),
         streamEnabled: existingOfficial?.streamEnabled,
+        profiles: profiles,
+        activeProfileId: activeProfile.id,
       ),
     ];
   }
@@ -697,9 +708,12 @@ class SettingsLocalDatasource {
 
   Future<void> setEndpoints(ImageProviderType p, List<ApiEndpoint> list) async {
     final keys = _keysFor(p);
+    final normalized = p == ImageProviderType.novelAi
+        ? _normalizeNovelAiEndpoints(list)
+        : list;
     await _prefs.setString(
       keys.endpoints,
-      jsonEncode(list.map((e) => e.toJson()).toList()),
+      jsonEncode(normalized.map((e) => e.toJson()).toList()),
     );
   }
 

@@ -49,7 +49,7 @@ class ChatMessageBubble extends StatefulWidget {
 class _ChatMessageBubbleState extends State<ChatMessageBubble> {
   bool _menuVisible = false;
   List<String> _imageSources = const [];
-  final Map<int, Uint8List> _decodedImages = {};
+  Future<List<Uint8List>>? _decodedImages;
 
   @override
   void initState() {
@@ -63,7 +63,7 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
     final sources = message.allImageBase64s;
     if (message.allImagePaths.isNotEmpty ||
         !listEquals(_imageSources, sources)) {
-      _decodedImages.clear();
+      _decodedImages = null;
     }
     _imageSources = sources;
   }
@@ -73,6 +73,73 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
 
   String get _textForCopy =>
       message.content.replaceAll(RegExp(r'\n\[图片\]$'), '');
+
+  static List<Uint8List> _decodeImages(List<String> sources) =>
+      sources.map(base64Decode).toList(growable: false);
+
+  Future<List<Uint8List>> _decodeAttachments() {
+    final length =
+        _imageSources.fold<int>(0, (sum, image) => sum + image.length);
+    return length < 64 * 1024
+        ? Future.sync(() => _decodeImages(_imageSources))
+        : compute(_decodeImages, _imageSources);
+  }
+
+  Widget _attachments(List<String> paths) {
+    final count = paths.isNotEmpty ? paths.length : _imageSources.length;
+    final size = count == 1 ? 220.0 : 100.0;
+    final width =
+        (size * MediaQuery.devicePixelRatioOf(context)).ceil().clamp(1, 660);
+    Widget grid(List<Uint8List>? images, {bool failed = false}) {
+      Widget tile(int i) {
+        final path = paths.isNotEmpty ? paths[i] : null;
+        final bytes = images?[i];
+        const broken = Icon(Icons.broken_image_outlined);
+        if (path == null && bytes == null) {
+          return failed
+              ? broken
+              : const Center(child: CupertinoActivityIndicator());
+        }
+        return Semantics(
+          label: '查看图片 ${i + 1}',
+          button: true,
+          child: GestureDetector(
+            onTap: () => showFullscreenImagePreview(context,
+                imagePath: path, imageBytes: bytes, allowSave: true),
+            onLongPress: isUser
+                ? () => setState(() => _menuVisible = !_menuVisible)
+                : null,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Image(
+                image: ResizeImage(
+                  path != null
+                      ? FileImage(File(path)) as ImageProvider
+                      : MemoryImage(bytes!),
+                  width: width,
+                ),
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => broken,
+              ),
+            ),
+          ),
+        );
+      }
+
+      return Wrap(spacing: 6, runSpacing: 6, children: [
+        for (var i = 0; i < count; i++)
+          SizedBox.square(dimension: size, child: tile(i)),
+      ]);
+    }
+
+    if (paths.isNotEmpty) return grid(null);
+    final decoded = _decodedImages ??= _decodeAttachments();
+    return FutureBuilder<List<Uint8List>>(
+      key: ObjectKey(decoded),
+      future: decoded,
+      builder: (_, snapshot) => grid(snapshot.data, failed: snapshot.hasError),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -139,61 +206,7 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble> {
                     if (hasImage)
                       Padding(
                           padding: const EdgeInsets.only(bottom: 8),
-                          child: Wrap(spacing: 6, runSpacing: 6, children: [
-                            for (var i = 0;
-                                i <
-                                    (paths.isNotEmpty
-                                        ? paths.length
-                                        : images.length);
-                                i++)
-                              Builder(builder: (context) {
-                                final path = paths.isNotEmpty ? paths[i] : null;
-                                final bytes = path == null
-                                    ? _decodedImages.putIfAbsent(
-                                        i, () => base64Decode(images[i]))
-                                    : null;
-                                return Semantics(
-                                    label: '查看图片 ${i + 1}',
-                                    button: true,
-                                    child: GestureDetector(
-                                      onTap: () => showFullscreenImagePreview(
-                                          context,
-                                          imagePath: path,
-                                          imageBytes: bytes,
-                                          allowSave: true),
-                                      onLongPress: isUser
-                                          ? () => setState(() =>
-                                              _menuVisible = !_menuVisible)
-                                          : null,
-                                      child: ClipRRect(
-                                          borderRadius:
-                                              BorderRadius.circular(12),
-                                          child: SizedBox(
-                                            width: (paths.length +
-                                                        images.length) ==
-                                                    1
-                                                ? 220
-                                                : 100,
-                                            height: (paths.length +
-                                                        images.length) ==
-                                                    1
-                                                ? 220
-                                                : 100,
-                                            child: path != null
-                                                ? Image.file(File(path),
-                                                    fit: BoxFit.cover,
-                                                    cacheWidth: 660,
-                                                    errorBuilder: (_, __,
-                                                            ___) =>
-                                                        const Icon(Icons
-                                                            .broken_image_outlined))
-                                                : Image.memory(bytes!,
-                                                    fit: BoxFit.cover,
-                                                    cacheWidth: 660),
-                                          )),
-                                    ));
-                              }),
-                          ])),
+                          child: _attachments(paths)),
                     if (hasTimeline)
                       Padding(
                         padding: EdgeInsets.only(bottom: hasText ? 8 : 0),
