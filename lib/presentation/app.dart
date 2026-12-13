@@ -12,6 +12,7 @@ import 'package:nai_huishi/presentation/pages/home_page.dart';
 import 'package:nai_huishi/presentation/widgets/app_update_prompt_host.dart';
 import 'package:nai_huishi/presentation/widgets/emphasis_controller.dart';
 import 'package:nai_huishi/presentation/widgets/slow_selection_scroll.dart';
+import 'package:nai_huishi/presentation/zh_cn_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class NaiHuishiApp extends StatefulWidget {
@@ -125,6 +126,13 @@ class _NaiHuishiAppState extends State<NaiHuishiApp> {
       navigatorObservers: [_updateNavigationObserver],
       debugShowCheckedModeBanner: false,
       title: 'nai 绘世',
+      locale: const Locale('zh', 'CN'),
+      supportedLocales: const [Locale('zh', 'CN')],
+      localizationsDelegates: const [
+        ZhCnMaterialLocalizations.delegate,
+        ZhCnCupertinoLocalizations.delegate,
+        DefaultWidgetsLocalizations.delegate,
+      ],
       theme: buildNaiHuishiAppearanceTheme(
         _appearanceMode,
         frostedGlassEnabled: _frostedGlassEnabled,

@@ -128,7 +128,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(expand);
     await tester.pumpAndSettle();
-    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.byKey(const ValueKey('expanded-prompt-editor-page')),
+        findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

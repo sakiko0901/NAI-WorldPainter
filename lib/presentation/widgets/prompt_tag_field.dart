@@ -20,6 +20,7 @@ import 'package:nai_huishi/core/utils/prompt_zh_to_en_edit.dart';
 import 'package:nai_huishi/domain/entities/tag_completion.dart';
 import 'package:nai_huishi/presentation/widgets/floating_toast.dart';
 import 'package:nai_huishi/presentation/widgets/prompt_inline_translation_overlay.dart';
+import 'package:nai_huishi/presentation/widgets/prompt_selection_toolbar.dart';
 
 /// Live state for one-tap Chinese-to-English conversion inside [PromptTagField].
 @immutable
@@ -401,22 +402,6 @@ class PromptTagFieldState extends State<PromptTagField>
     _syncProtectedRanges();
     if (mounted) {
       showFloatingToast(context, '已保护选中提示词');
-    }
-  }
-
-  void _unprotectSelection(TextSelection selection) {
-    if (!selection.isValid || selection.isCollapsed) return;
-    final ranges = _currentProtectedRanges;
-    final remaining = <ProtectedPromptRange>[
-      for (final range in ranges)
-        if (!(range.start < selection.end && range.end > selection.start))
-          range,
-    ];
-    _protectionService.setRanges(_effectiveScopeKey, remaining);
-    _activeProtectedIndex = null;
-    _syncProtectedRanges();
-    if (mounted) {
-      showFloatingToast(context, '已取消保护');
     }
   }
 
@@ -1507,38 +1492,35 @@ class PromptTagFieldState extends State<PromptTagField>
             currentProtected.any(
               (r) => r.start <= selection.start && r.end >= selection.end,
             );
-        final overlapsProtected = hasSelection &&
-            currentProtected.any(
-              (r) => r.start < selection.end && r.end > selection.start,
-            );
-        return AdaptiveTextSelectionToolbar.buttonItems(
+        final split = splitPromptContextMenuButtonItems(
+          platformItems: state.contextMenuButtonItems,
+          canProtect: widget.maxLines != 1 && hasSelection && !fullyCovered,
+          onProtect: () {
+            state.hideToolbar();
+            _protectSelection(selection);
+          },
+          showRelated: _service.onlineEnabled,
+          onLoadRelated: () {
+            state.hideToolbar();
+            _loadRelated();
+          },
+        );
+        if (split.primary.isEmpty && split.secondary.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        final platform = Theme.of(context).platform;
+        if (platform == TargetPlatform.android ||
+            platform == TargetPlatform.fuchsia) {
+          return PromptSelectionToolbar(
             anchors: state.contextMenuAnchors,
-            buttonItems: [
-              if (widget.maxLines != 1 && hasSelection && !fullyCovered)
-                ContextMenuButtonItem(
-                  label: '保护提示词',
-                  onPressed: () {
-                    state.hideToolbar();
-                    _protectSelection(selection);
-                  },
-                ),
-              if (widget.maxLines != 1 && overlapsProtected)
-                ContextMenuButtonItem(
-                  label: '取消保护',
-                  onPressed: () {
-                    state.hideToolbar();
-                    _unprotectSelection(selection);
-                  },
-                ),
-              ...state.contextMenuButtonItems,
-              if (_service.onlineEnabled)
-                ContextMenuButtonItem(
-                    label: '相关标签',
-                    onPressed: () {
-                      state.hideToolbar();
-                      _loadRelated();
-                    }),
-            ]);
+            primaryItems: split.primary,
+            secondaryItems: split.secondary,
+          );
+        }
+        return AdaptiveTextSelectionToolbar.buttonItems(
+          anchors: state.contextMenuAnchors,
+          buttonItems: [...split.primary, ...split.secondary],
+        );
       },
       onTapOutside: (event) {
         _dismiss();
