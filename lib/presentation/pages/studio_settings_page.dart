@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:nai_huishi/core/services/prompt_inline_translation_service.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
 import 'package:nai_huishi/presentation/pages/theme_appearance_page.dart';
+import 'package:nai_huishi/presentation/widgets/emphasis_controller.dart';
 import 'package:nai_huishi/presentation/widgets/floating_toast.dart';
 
 /// Unified Tools settings page combining prompt editor controls, online
@@ -86,6 +87,10 @@ class _StudioSettingsPageState extends State<StudioSettingsPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final listenables = Listenable.merge([
+      _translation,
+      EmphasisController.enabled,
+    ]);
 
     return Scaffold(
       appBar: AppBar(
@@ -101,10 +106,11 @@ class _StudioSettingsPageState extends State<StudioSettingsPage> {
         children: [
           _sectionHeading(context, '提示词编辑'),
           ListenableBuilder(
-            listenable: _translation,
+            listenable: listenables,
             builder: (context, _) {
               final inlineEnabled = _translation.enabled;
               final autoZhToEn = _translation.autoZhToEnEnabled;
+              final highlighted = EmphasisController.enabled.value;
               final spacing = _translation.lineSpacing;
               final isDefaultSpacing =
                   (spacing - PromptInlineTranslationService.defaultLineSpacing)
@@ -139,6 +145,23 @@ class _StudioSettingsPageState extends State<StudioSettingsPage> {
                           value: autoZhToEn,
                           onChanged: (v) =>
                               _save(_translation.update(autoZhToEnEnabled: v)),
+                        ),
+                        _divider(colors),
+                        SwitchListTile.adaptive(
+                          key: const ValueKey(
+                            'settings-emphasis-highlight-switch',
+                          ),
+                          title: const Text('强调高亮'),
+                          subtitle: const Text(
+                            '按 NAI 权重语法用橙/蓝色底色标出增减权片段',
+                          ),
+                          value: highlighted,
+                          onChanged: (v) {
+                            EmphasisController.enabled.value = v;
+                            _save(
+                              _translation.update(emphasisHighlightEnabled: v),
+                            );
+                          },
                         ),
                         _divider(colors),
                         Padding(
@@ -232,6 +255,7 @@ class _StudioSettingsPageState extends State<StudioSettingsPage> {
                                   inlineActive: inlineEnabled,
                                 ),
                                 inlineEnabled: inlineEnabled,
+                                emphasisHighlighted: highlighted,
                               ),
                             ],
                           ),
@@ -304,10 +328,12 @@ class _LineSpacingPreview extends StatelessWidget {
   const _LineSpacingPreview({
     required this.totalLineHeight,
     required this.inlineEnabled,
+    required this.emphasisHighlighted,
   });
 
   final double totalLineHeight;
   final bool inlineEnabled;
+  final bool emphasisHighlighted;
 
   static const _line1 = '1girl, blue_hair,';
   static const _line2 = 'white_dress, sunset';
@@ -342,7 +368,12 @@ class _LineSpacingPreview extends StatelessWidget {
       leadingDistribution: TextLeadingDistribution.even,
       forceStrutHeight: true,
     );
-    const displayText = '$_line1\n$_line2';
+    final spans = emphasisHighlighted
+        ? emphasisSpans('1.2::$_line1::\n$_line2')
+        : null;
+    final displayText = emphasisHighlighted
+        ? '1.2::$_line1::\n$_line2'
+        : '$_line1\n$_line2';
 
     return Container(
       key: const ValueKey('settings-line-spacing-preview'),
@@ -361,6 +392,7 @@ class _LineSpacingPreview extends StatelessWidget {
         foregroundPainter: inlineEnabled
             ? _LineSpacingPreviewTranslationPainter(
                 text: displayText,
+                spans: spans,
                 baseStyle: baseStyle,
                 strutStyle: strutStyle,
                 baseFontSize: fontSize,
@@ -374,7 +406,8 @@ class _LineSpacingPreview extends StatelessWidget {
         child: RichText(
           text: TextSpan(
             style: baseStyle,
-            text: displayText,
+            children: spans,
+            text: spans == null ? displayText : null,
           ),
           strutStyle: strutStyle,
         ),
@@ -386,6 +419,7 @@ class _LineSpacingPreview extends StatelessWidget {
 class _LineSpacingPreviewTranslationPainter extends CustomPainter {
   const _LineSpacingPreviewTranslationPainter({
     required this.text,
+    required this.spans,
     required this.baseStyle,
     required this.strutStyle,
     required this.baseFontSize,
@@ -397,6 +431,7 @@ class _LineSpacingPreviewTranslationPainter extends CustomPainter {
   });
 
   final String text;
+  final List<TextSpan>? spans;
   final TextStyle baseStyle;
   final StrutStyle strutStyle;
   final double baseFontSize;
@@ -411,7 +446,8 @@ class _LineSpacingPreviewTranslationPainter extends CustomPainter {
     final painter = TextPainter(
       text: TextSpan(
         style: baseStyle,
-        text: text,
+        children: spans,
+        text: spans == null ? text : null,
       ),
       strutStyle: strutStyle,
       textDirection: TextDirection.ltr,

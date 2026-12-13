@@ -1103,11 +1103,16 @@ void main() {
                     textTheme: baseTheme.textTheme.apply(
                       fontFamily: 'Microsoft YaHei',
                     ),
+                    appBarTheme: baseTheme.appBarTheme.copyWith(
+                      titleTextStyle: baseTheme.appBarTheme.titleTextStyle
+                          ?.copyWith(fontFamily: 'Microsoft YaHei'),
+                    ),
                   )
                 : baseTheme;
             return RepaintBoundary(
               key: capture,
               child: MaterialApp(
+                debugShowCheckedModeBanner: false,
                 theme: theme,
                 home: StudioSettingsPage(
                   appearanceMode: mode,
@@ -1125,13 +1130,13 @@ void main() {
 
       expect(
         find.byKey(const ValueKey('settings-emphasis-highlight-switch')),
-        findsNothing,
+        findsOneWidget,
       );
       expect(
         find.byKey(const ValueKey('settings-transparent-background-switch')),
         findsNothing,
       );
-      expect(find.text('强调高亮'), findsNothing);
+      expect(find.text('强调高亮'), findsOneWidget);
       expect(find.text('透明背景'), findsNothing);
       expect(find.text('输入“,”自动翻译成英文'), findsOneWidget);
 
@@ -1141,10 +1146,18 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey('settings-auto-zh-to-en-switch')),
       );
+      await tester.tap(
+        find.byKey(const ValueKey('settings-emphasis-highlight-switch')),
+      );
       await tester.pumpAndSettle();
 
       expect(PromptInlineTranslationService.instance.enabled, isTrue);
       expect(PromptInlineTranslationService.instance.autoZhToEnEnabled, isTrue);
+      expect(EmphasisController.enabled.value, isTrue);
+      expect(
+        PromptInlineTranslationService.instance.emphasisHighlightEnabled,
+        isTrue,
+      );
 
       final sliderFinder =
           find.byKey(const ValueKey('settings-line-spacing-slider'));
