@@ -66,6 +66,7 @@ class _GeneratePageState extends State<GeneratePage> {
   late final GenerationViewModel _vm;
   late final ImagePicker _imagePicker;
   late final ScrollController _scrollController;
+  final _workspaceBackdrop = BackdropKey();
   final ValueNotifier<bool> _referencePreparing = ValueNotifier(false);
   bool get _isPreparingImg2Img => _referencePreparing.value;
   set _isPreparingImg2Img(bool value) => _referencePreparing.value = value;
@@ -234,7 +235,8 @@ class _GeneratePageState extends State<GeneratePage> {
 
   @override
   Widget build(BuildContext context) {
-    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    // Keyboard frames change the available image height, not the editors.
+    final promptWorkspace = _buildPromptWorkspace();
     final imagePath = (_vm.selectedResult ?? _vm.lastCompletedTask)?.imagePath;
     return Stack(
       children: [
@@ -249,9 +251,14 @@ class _GeneratePageState extends State<GeneratePage> {
         Scaffold(
           backgroundColor: Colors.transparent,
           resizeToAvoidBottomInset: true,
-          bottomNavigationBar: _isChatDrawerOpen || keyboardOpen
+          bottomNavigationBar: _isChatDrawerOpen
               ? null
-              : _buildFloatingBottomBar(),
+              : Builder(
+                  builder: (context) =>
+                      MediaQuery.viewInsetsOf(context).bottom > 0
+                      ? const SizedBox.shrink()
+                      : _buildFloatingBottomBar(context),
+                ),
           body: _withModeSwipe(StudioScrollSurface(
               initialHeaderHeight:
                   MediaQuery.paddingOf(context).top + _toolbarHeight,
@@ -267,6 +274,8 @@ class _GeneratePageState extends State<GeneratePage> {
                         surfaceTintColor: Colors.transparent,
                         elevation: 0,
                         scrolledUnderElevation: 0,
+                        // StudioScrollSurface already draws the fixed glass.
+                        notificationPredicate: (_) => false,
                         leadingWidth: 100,
                         leading: widget.onNavigate == null
                             ? null
@@ -343,6 +352,7 @@ class _GeneratePageState extends State<GeneratePage> {
                     return Stack(
                       children: [
                         BackdropGroup(
+                            backdropKey: _workspaceBackdrop,
                             child: NotificationListener<ScrollNotification>(
                           onNotification: (notification) {
                             if (_vm.isGenerating &&
@@ -367,7 +377,7 @@ class _GeneratePageState extends State<GeneratePage> {
                                 ? const NeverScrollableScrollPhysics()
                                 : null,
                             padding:
-                                EdgeInsets.fromLTRB(12, contentTop, 12, 10),
+                                EdgeInsets.fromLTRB(12, contentTop, 12, 26),
                             children: [
                               StudioTabView(
                                 key: const ValueKey('creation-mode-transition'),
@@ -382,9 +392,11 @@ class _GeneratePageState extends State<GeneratePage> {
                                         CrossAxisAlignment.stretch,
                                     children: [
                                       _buildResultSection(
-                                          workspaceHeight: imageHeight),
+                                        workspaceHeight: imageHeight,
+                                        displayedTaskId: displayedImage?.taskId,
+                                      ),
                                       const SizedBox(height: 12),
-                                      _buildPromptWorkspace(),
+                                      promptWorkspace,
                                     ],
                                   ),
                                   _hasOpenedInpaint
@@ -392,7 +404,6 @@ class _GeneratePageState extends State<GeneratePage> {
                                       : const SizedBox.shrink(),
                                 ],
                               ),
-                              const SizedBox(height: 16),
                             ],
                           ),
                         )),
@@ -836,8 +847,11 @@ class _GeneratePageState extends State<GeneratePage> {
                       negative ? _negativeController : _promptController,
                   focusNode: negative ? _negativeFocusNode : _promptFocusNode,
                   hintText: negative ? '不希望出现的内容' : '描述画面、风格与构图',
-                  onChanged:
-                      negative ? _vm.updateNegativePrompt : _vm.updatePrompt,
+                  // The editor already owns this change. External writes (e.g.
+                  // the expanded editor or notebook) still notify the page.
+                  onChanged: (text) => negative
+                      ? _vm.updateNegativePrompt(text, notify: false)
+                      : _vm.updatePrompt(text, notify: false),
                   textColor: theme.colorScheme.onSurface,
                   editorTitle: negative ? '负向提示词' : '正向提示词',
                   onExpandedSubmit:
@@ -845,8 +859,11 @@ class _GeneratePageState extends State<GeneratePage> {
                 )),
           ]),
         );
+    // The scrolling cards sit over StudioBackground's already softened image.
+    // Keep the translucent fill without sampling the viewport on every drag.
     return FrostedSurface(
       radius: 18,
+      blur: 0,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         editor(negative: false),
         if (!_vm.isNonNovelAiProvider) ...[
@@ -1499,10 +1516,17 @@ class _GeneratePageState extends State<GeneratePage> {
     }
   }
 
-  Widget _buildResultSection({required double workspaceHeight}) {
-    return GenerationPreviewBuilder(
-      updates: _vm.previewUpdates,
-      builder: (_) => _buildResultCard(workspaceHeight: workspaceHeight),
+  Widget _buildResultSection({
+    required double workspaceHeight,
+    required String? displayedTaskId,
+  }) {
+    return RepaintBoundary(
+      child: GenerationPreviewBuilder(
+        updates: _vm.previewUpdates,
+        shouldRefresh: () =>
+            displayedTaskId != null && displayedTaskId == _vm.previewTaskId,
+        builder: (_) => _buildResultCard(workspaceHeight: workspaceHeight),
+      ),
     );
   }
 
@@ -1657,7 +1681,7 @@ class _GeneratePageState extends State<GeneratePage> {
     );
   }
 
-  Widget _buildFloatingBottomBar() {
+  Widget _buildFloatingBottomBar(BuildContext context) {
     final theme = Theme.of(context);
     final cancelling =
         _vm.isTiledImg2Img ? _vm.isTiledCancelling : _vm.isBatchCancelling;
@@ -1667,6 +1691,8 @@ class _GeneratePageState extends State<GeneratePage> {
     final model = _vm.currentModelOption?.displayName ?? '选择模型';
     final cost = _vm.officialCostPerImage;
     return StudioBottomSurface(
+      // Scaffold ends the scrolling body above this fixed bottom slot.
+      blurBackground: false,
       child: SafeArea(
         top: false,
         child: Padding(
@@ -3025,6 +3051,7 @@ class _CharacterControlSectionState extends State<_CharacterControlSection>
 
     return FrostedSurface(
       radius: 18,
+      blur: 0,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

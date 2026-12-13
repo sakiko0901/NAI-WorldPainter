@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:nai_huishi/core/utils/prompt_protection.dart';
 
-/// Editing-only colors and protected-range bold/highlight styling;
+/// Editing-only weight colors and bold protected ranges.
 /// never rewrites the prompt or IME composing range.
 class EmphasisController extends TextEditingController {
   EmphasisController({super.text}) {
@@ -41,7 +41,8 @@ class EmphasisController extends TextEditingController {
         if (range.start >= 0 &&
             range.end <= text.length &&
             range.start < range.end &&
-            text.substring(range.start, range.end) == range.text)
+            range.length == range.text.length &&
+            text.startsWith(range.text, range.start))
           range,
     ];
 
@@ -103,18 +104,7 @@ class EmphasisController extends TextEditingController {
     }
 
     final points = boundaries.toList()..sort();
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-    final baseColor = style?.color ?? colors.onSurface;
-    final protectedFg = Color.alphaBlend(
-      colors.primary.withValues(alpha: isDark ? 0.36 : 0.28),
-      baseColor,
-    );
-    final defaultProtectedBg = colors.primary.withValues(
-      alpha: isDark ? 0.22 : 0.14,
-    );
-
+    var emphasisIndex = 0;
     final children = <InlineSpan>[];
     for (var i = 0; i + 1 < points.length; i++) {
       final a = points[i];
@@ -123,27 +113,23 @@ class EmphasisController extends TextEditingController {
 
       final isProtected =
           activeProtected.any((r) => a >= r.start && b <= r.end);
-      Color? emphasisBg;
-      for (final entry in emphasisEntries) {
-        if (a >= entry.start && b <= entry.end) {
-          emphasisBg = entry.background;
-          break;
-        }
+      // Both the slice boundaries and the syntax spans are in text order.
+      while (emphasisIndex < emphasisEntries.length &&
+          emphasisEntries[emphasisIndex].end <= a) {
+        emphasisIndex++;
       }
+      final emphasisBg = emphasisIndex < emphasisEntries.length &&
+              emphasisEntries[emphasisIndex].start <= a
+          ? emphasisEntries[emphasisIndex].background
+          : null;
       final isComposing = composingRange != null &&
           a >= composingRange.start &&
           b <= composingRange.end;
 
       TextStyle? sliceStyle;
-      if (isProtected) {
+      if (isProtected || emphasisBg != null || isComposing) {
         sliceStyle = TextStyle(
-          fontWeight: FontWeight.w700,
-          color: protectedFg,
-          backgroundColor: emphasisBg ?? defaultProtectedBg,
-          decoration: isComposing ? TextDecoration.underline : null,
-        );
-      } else if (emphasisBg != null || isComposing) {
-        sliceStyle = TextStyle(
+          fontWeight: isProtected ? FontWeight.w700 : null,
           backgroundColor: emphasisBg,
           decoration: isComposing ? TextDecoration.underline : null,
         );

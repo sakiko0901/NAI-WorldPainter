@@ -6,11 +6,13 @@ import 'package:flutter/material.dart';
 class GenerationPreviewBuilder extends StatefulWidget {
   final Listenable updates;
   final WidgetBuilder builder;
+  final bool Function()? shouldRefresh;
 
   const GenerationPreviewBuilder({
     super.key,
     required this.updates,
     required this.builder,
+    this.shouldRefresh,
   });
 
   @override
@@ -68,6 +70,7 @@ class _GenerationPreviewBuilderState extends State<GenerationPreviewBuilder>
   }
 
   void _onPreview() {
+    if (widget.shouldRefresh?.call() == false) return;
     // Multiple notifications before the next frame share one widget rebuild.
     setState(() {});
   }

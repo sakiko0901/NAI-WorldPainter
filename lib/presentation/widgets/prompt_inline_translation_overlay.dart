@@ -285,6 +285,37 @@ class PromptInlineTranslationPainter extends CustomPainter {
   final TextScaler textScaler;
   final String? fontFamily;
 
+  // RenderEditable already knows the visual lines, including wrapping, scroll
+  // offset and mixed text directions. Keep a margin for labels below a line.
+  TextRange _visibleRange(RenderEditable editable, double labelHeight) {
+    final margin = editable.preferredLineHeight + labelHeight;
+    TextSelection lineAt(double y) => editable.getLineAtOffset(
+          editable.getPositionForPoint(
+            editable.localToGlobal(Offset(editable.size.width / 2, y)),
+          ),
+        );
+    return TextRange(
+      start: lineAt(-margin).start,
+      end: lineAt(editable.size.height + margin).end,
+    );
+  }
+
+  // Segments are in source order. Include a wrapped segment that begins
+  // before the visible range but ends inside or beyond it.
+  int _firstIntersecting(List<PromptTranslationSegment> segments, int start) {
+    var low = 0;
+    var high = segments.length;
+    while (low < high) {
+      final mid = (low + high) ~/ 2;
+      if (segments[mid].end <= start) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    return low;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     final state = stateListenable.value;
@@ -317,8 +348,17 @@ class PromptInlineTranslationPainter extends CustomPainter {
     final scaledBase = textScaler.scale(baseFontSize);
     final halfExtra = scaledBase * extraLineHeight / 2.0;
 
+    final scroll = scrollController.positions.lastOrNull;
+    final scrollable = scroll != null &&
+        scroll.hasContentDimensions &&
+        scroll.maxScrollExtent > scroll.minScrollExtent;
+    final visible = scrollable ? _visibleRange(editable, subLineHeight) : null;
+    final first =
+        visible == null ? 0 : _firstIntersecting(state.segments, visible.start);
     final candidates = <InlineTranslationCandidate>[];
-    for (final segment in state.segments) {
+    for (var i = first; i < state.segments.length; i++) {
+      final segment = state.segments[i];
+      if (visible != null && segment.start >= visible.end) break;
       if (segment.end > textLength) continue;
       final translation = state.translations[segment.cacheKey];
       if (translation == null || translation.isEmpty) continue;
@@ -346,14 +386,19 @@ class PromptInlineTranslationPainter extends CustomPainter {
               : rect,
       ];
 
-      final measurer = TextPainter(
-        text: TextSpan(text: translation, style: subStyle),
-        textDirection: TextDirection.ltr,
-        maxLines: 1,
-        textScaler: textScaler,
-      )..layout();
-      final naturalWidth = measurer.width;
-      measurer.dispose();
+      // Only a wrapped tag has a choice of rows. Single-line labels need
+      // just the final width-constrained layout when painted.
+      var naturalWidth = 0.0;
+      if (lineBoxes.length > 1) {
+        final measurer = TextPainter(
+          text: TextSpan(text: translation, style: subStyle),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+          textScaler: textScaler,
+        )..layout();
+        naturalWidth = measurer.width;
+        measurer.dispose();
+      }
 
       candidates.add(
         InlineTranslationCandidate(
@@ -367,9 +412,7 @@ class PromptInlineTranslationPainter extends CustomPainter {
     if (candidates.isEmpty) return;
 
     final editableOrigin = editable.localToGlobal(Offset.zero, ancestor: anchor);
-    final positions = scrollController.positions;
-    final atBottom =
-        positions.isEmpty || positions.last.extentAfter <= 1.0;
+    final atBottom = !scrollable || scroll.extentAfter <= 1.0;
     final bottomBleed = atBottom ? subLineHeight + 2.0 : 0.0;
     final viewportHeight = editable.size.height + bottomBleed;
 

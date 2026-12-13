@@ -3,7 +3,51 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_huishi/presentation/widgets/slow_selection_scroll.dart';
 
+class _VisitProbe extends StatelessWidget {
+  const _VisitProbe(this.onVisit);
+  final VoidCallback onVisit;
+
+  @override
+  StatelessElement createElement() => _ProbeElement(this);
+
+  @override
+  Widget build(BuildContext context) => const TextField();
+}
+
+class _ProbeElement extends StatelessElement {
+  _ProbeElement(_VisitProbe super.widget);
+
+  @override
+  void visitChildren(ElementVisitor visitor) {
+    (widget as _VisitProbe).onVisit();
+    super.visitChildren(visitor);
+  }
+}
+
 void main() {
+  testWidgets('touching the image does not walk unrelated prompt editors',
+      (tester) async {
+    var visits = 0;
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => SlowSelectionScroll(child: child!),
+      home: Scaffold(
+        body: Column(children: [
+          const Expanded(
+              child: ColoredBox(color: Colors.black, child: SizedBox.expand())),
+          _VisitProbe(() => visits++),
+        ]),
+      ),
+    ));
+    visits = 0;
+    final router = GestureBinding.instance.pointerRouter;
+    for (var i = 1; i <= 8; i++) {
+      router
+          .route(PointerDownEvent(pointer: i, position: const Offset(50, 50)));
+      router.route(PointerUpEvent(pointer: i));
+    }
+    expect(visits, 0);
+  });
+
   testWidgets(
       'native long-press drag keeps scrolling slowly while held at the edge',
       (tester) async {

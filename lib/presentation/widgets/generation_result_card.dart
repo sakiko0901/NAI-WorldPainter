@@ -154,7 +154,8 @@ class _GenerationResultCardState extends State<GenerationResultCard> {
 
     return FrostedSurface(
       radius: 16,
-      blur: 18,
+      // The same ambient background is shared with the prompt panels.
+      blur: 0,
       padding: const EdgeInsets.fromLTRB(GenerationResultCard.horizontalInset,
           6, GenerationResultCard.horizontalInset, 4),
       child: Column(

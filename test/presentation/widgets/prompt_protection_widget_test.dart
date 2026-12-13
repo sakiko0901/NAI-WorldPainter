@@ -59,7 +59,7 @@ void main() {
   });
 
   testWidgets(
-      'protects selected prefix bold, retains on Select-All Delete, and unprotects via long-press border box X',
+      'protects selected prefix in bold, retains on Select-All Delete, and unprotects via long-press X',
       (tester) async {
     controller.text =
         'masterpiece, best quality, artist:wlop, 1girl, blue hair, beach';
@@ -111,6 +111,13 @@ void main() {
       protectedRanges.single.text,
       'masterpiece, best quality, artist:wlop,',
     );
+    final protectedSpan = (state.renderEditable.text! as TextSpan)
+        .children!.first as TextSpan;
+    expect(protectedSpan.style?.fontWeight, FontWeight.w700);
+    expect(protectedSpan.style?.color, isNull);
+    expect(protectedSpan.style?.backgroundColor, isNull);
+    expect(find.byKey(const ValueKey('prompt-protected-remove-button')),
+        findsNothing);
 
     // Select all & delete -> protected prefix stays intact!
     controller.selection =
@@ -144,7 +151,7 @@ void main() {
 
     expect(
       find.byKey(const ValueKey('prompt-protected-border-box')),
-      findsOneWidget,
+      findsNothing,
     );
     expect(
       find.byKey(const ValueKey('prompt-protected-remove-button')),
@@ -158,7 +165,7 @@ void main() {
     await tester.pump();
 
     expect(
-      find.byKey(const ValueKey('prompt-protected-border-box')),
+      find.byKey(const ValueKey('prompt-protected-remove-button')),
       findsNothing,
     );
     expect(protectionService.rangesFor('test_scope', controller.text), isEmpty);
@@ -238,7 +245,7 @@ void main() {
       final protectedHit =
           editable.localToGlobal(protectedBoxes.first.toRect().center);
 
-      // 1. Long-press while unfocused shows border + X without keyboard or toolbar.
+      // 1. Long-press while unfocused shows only X without keyboard or toolbar.
       final gesture1 = await tester.startGesture(protectedHit);
       await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
       await gesture1.up();
@@ -246,7 +253,7 @@ void main() {
 
       expect(
         find.byKey(const ValueKey('prompt-protected-border-box')),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         find.byKey(const ValueKey('prompt-protected-remove-button')),
@@ -257,11 +264,11 @@ void main() {
       expect(find.byType(AdaptiveTextSelectionToolbar), findsNothing);
       expect(find.byType(PromptSelectionToolbar), findsNothing);
 
-      // Tapping outside dismisses border box while keeping field unfocused.
+      // Tapping outside dismisses X while keeping the field unfocused.
       await tester.tap(find.text('outside-area'));
       await tester.pump();
       expect(
-        find.byKey(const ValueKey('prompt-protected-border-box')),
+        find.byKey(const ValueKey('prompt-protected-remove-button')),
         findsNothing,
       );
       expect(focusNode.hasFocus, isFalse);
@@ -285,7 +292,7 @@ void main() {
       await tester.pump();
 
       expect(
-        find.byKey(const ValueKey('prompt-protected-border-box')),
+        find.byKey(const ValueKey('prompt-protected-remove-button')),
         findsOneWidget,
       );
       expect(focusNode.hasFocus, isFalse);
@@ -299,7 +306,7 @@ void main() {
       );
       await tester.pump();
       expect(
-        find.byKey(const ValueKey('prompt-protected-border-box')),
+        find.byKey(const ValueKey('prompt-protected-remove-button')),
         findsNothing,
       );
       expect(
@@ -317,7 +324,7 @@ void main() {
 
   for (final brightness in Brightness.values) {
     testWidgets(
-        'renders protected highlight & long-press box preview (${brightness.name})',
+        'renders bold protected text and long-press X (${brightness.name})',
         (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(393, 460);
@@ -325,6 +332,9 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
 
       await tester.runAsync(() async {
+        await (FontLoader('MaterialIcons')
+              ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf')))
+            .load();
         final file = File('C:/Windows/Fonts/msyh.ttc');
         if (await file.exists()) {
           final bytes = await file.readAsBytes();
@@ -360,6 +370,7 @@ void main() {
         RepaintBoundary(
           key: capture,
           child: MaterialApp(
+            debugShowCheckedModeBanner: false,
             theme: theme,
             home: Scaffold(
               body: ListView(
@@ -421,6 +432,10 @@ void main() {
 
       expect(
         find.byKey(const ValueKey('prompt-protected-border-box')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('prompt-protected-remove-button')),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);

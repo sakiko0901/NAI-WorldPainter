@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -32,6 +33,18 @@ class _SilentCompletion extends TagCompletionService {
   Future<List<TagCompletion>> search(String query,
           {bool artistOnly = false}) async =>
       const [];
+}
+
+class _TrackedTranslations extends MapView<String, String> {
+  _TrackedTranslations(super.map);
+
+  final reads = <Object?>[];
+
+  @override
+  String? operator [](Object? key) {
+    reads.add(key);
+    return super[key];
+  }
 }
 
 class _FakeCatalog extends TagCompletionCatalog {
@@ -172,6 +185,58 @@ void main() {
       if (await tempDir.exists()) {
         await tempDir.delete(recursive: true);
       }
+    });
+
+    testWidgets('scrolling a long prompt only lays out nearby translations',
+        (tester) async {
+      final tags = List.generate(200, (i) => 'tag$i');
+      final translations =
+          _TrackedTranslations({for (final tag in tags) tag: '测试'});
+      final service = PromptInlineTranslationService(
+        loadPreferences: false,
+        persistCache: false,
+        catalog: _FakeCatalog(translations),
+      );
+      await service.initialize();
+      await service.update(enabled: true, onlineEnabled: false);
+      addTearDown(service.dispose);
+      controller.text = tags.join('\n');
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: PromptTagField(
+            controller: controller,
+            service: completion,
+            translationService: service,
+            minLines: 4,
+            maxLines: 4,
+          ),
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+      final overlay = tester.widget<CustomPaint>(find.byWidgetPredicate((w) =>
+          w is CustomPaint && w.painter is PromptInlineTranslationPainter));
+      final painter = overlay.painter! as PromptInlineTranslationPainter;
+      final state = painter.stateListenable
+          as ValueNotifier<PromptInlineTranslationSnapshot>;
+      translations.reads.clear();
+      state.value = PromptInlineTranslationSnapshot(
+        sourceText: controller.text,
+        segments: state.value.segments,
+        translations: translations,
+      );
+      await tester.pump();
+      expect(translations.reads, contains(tags.first));
+      expect(translations.reads.length, lessThan(12));
+
+      final scroll = painter.scrollController;
+      for (final fraction in [0.5, 1.0, 0.0]) {
+        translations.reads.clear();
+        scroll.jumpTo(scroll.position.maxScrollExtent * fraction);
+        await tester.pump();
+        expect(translations.reads, contains(tags[(199 * fraction).round()]));
+        expect(translations.reads.length, lessThan(12));
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
     });
 
     testWidgets(

@@ -93,6 +93,37 @@ void main() {
     expect(running, isFalse);
   });
 
+  test('inline prompt edits still save both drafts and invalidate stale undo',
+      () async {
+    final history = _MemoryHistoryRepository();
+    final settings = _SettingsRepository();
+    final queue =
+        GenerationQueue(_SuccessfulGenerationRepository('unused'), history);
+    addTearDown(queue.dispose);
+    final vm = _createGenerationViewModel(
+        generateImage: GenerateImageUseCase(history),
+        manageSettings: ManageSettingsUseCase(settings),
+        saveImage: SaveImageUseCase(history),
+        queue: queue);
+    addTearDown(vm.dispose);
+    await vm.loadModels();
+    final original = vm.capturePromptDraft();
+    var notifications = 0;
+    vm.addListener(() => notifications++);
+    await vm.updatePrompt('sunlit beach', notify: false);
+    await vm.updateNegativePrompt('rain', notify: false);
+    expect(vm.prompt, 'sunlit beach');
+    expect(vm.negativePrompt, 'rain');
+    expect(settings.savedPrompt, vm.prompt);
+    expect(settings.savedNegativePrompt, vm.negativePrompt);
+    expect(vm.version, original.version + 2);
+    expect(await vm.restorePromptDraft(original, original.version), isFalse);
+    expect(notifications, 0);
+    await vm.updatePrompt('from notebook');
+    await vm.updateNegativePrompt('from history');
+    expect(notifications, 2);
+  });
+
   test(
       'assistant preview matches write and undo restores roles and coordinates',
       () async {
@@ -807,6 +838,7 @@ void main() {
       expect(vm.streamPreviewSteps[first.taskId], step);
     }
     expect(previewNotifications, 20);
+    expect(vm.previewTaskId, first.taskId);
     expect(ordinaryNotifications, beforeFrames,
         reason: 'preview frames must not invalidate creation-page listeners');
     expect(vm.streamPreviewBytes, same(latest));
@@ -839,6 +871,7 @@ void main() {
     expect(vm.streamPreviews, isEmpty);
     expect(vm.streamPreviewSteps, isEmpty);
     expect(vm.streamPreviewBytes, isNull);
+    expect(vm.previewTaskId, isNull);
     expect(vm.streamPreviewStep, isNull);
     expect(vm.hasFinalStreamImage(first.taskId), isFalse);
     expect(vm.sessionResults.single.taskId, first.taskId);
@@ -3499,11 +3532,15 @@ class _SettingsRepository implements SettingsRepository {
   @override
   Future<void> setSelectedNoiseScheduleDraft(String value) async {}
 
-  @override
-  Future<void> setPromptDraft(String value) async {}
+  String? savedPrompt;
+  String? savedNegativePrompt;
 
   @override
-  Future<void> setNegativePromptDraft(String value) async {}
+  Future<void> setPromptDraft(String value) async => savedPrompt = value;
+
+  @override
+  Future<void> setNegativePromptDraft(String value) async =>
+      savedNegativePrompt = value;
 
   @override
   Future<void> setVibeReferencesDraft(

@@ -8,9 +8,12 @@ import 'package:nai_huishi/core/di/injection.dart';
 import 'package:nai_huishi/domain/entities/generation_task.dart';
 import 'package:nai_huishi/presentation/app_theme.dart';
 import 'package:nai_huishi/presentation/pages/generate_page.dart';
+import 'package:nai_huishi/presentation/pages/home_page.dart';
 import 'package:nai_huishi/presentation/viewmodels/generation_viewmodel.dart';
 import 'package:nai_huishi/presentation/widgets/generation_result_card.dart';
+import 'package:nai_huishi/presentation/widgets/prompt_editor_field.dart';
 import 'package:nai_huishi/presentation/widgets/studio_background.dart';
+import 'package:nai_huishi/presentation/widgets/studio_navigation_bar.dart';
 
 import '../../support/frontend_generation_fake.dart';
 
@@ -37,6 +40,113 @@ void main() {
     await sl.reset();
     vm.dispose();
     await directory.delete(recursive: true);
+  });
+
+  for (final hasImage in [false, true]) {
+    testWidgets('vertical drags keep the workspace stable (image: $hasImage)',
+        (tester) async {
+      vm.isGenerating = false;
+      vm.sessionResults = [];
+      vm.selectedResultTaskId = null;
+      vm.prompt = List.filled(30, 'sky, clouds, sunlight').join(', ');
+      if (hasImage) {
+        vm.receive(frontendResult(imagePath: historyImage.path));
+        await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+        final context = tester.element(find.byType(Scaffold));
+        await tester
+            .runAsync(() => precacheImage(FileImage(historyImage), context));
+      }
+      await _mount(tester,
+          home: HomePage(
+            appearanceMode: AppearanceMode.dark,
+            onAppearanceChanged: (_) {},
+          ));
+      await tester.pumpAndSettle();
+      final list = find.byKey(const PageStorageKey('creation-scroll'));
+      final scroll = tester.widget<ListView>(list).controller!;
+      scroll.jumpTo(0);
+      await tester.pumpAndSettle();
+      final stage = find.byKey(ValueKey(
+          hasImage ? 'result-workspace-stage' : 'result-workspace-empty'));
+      final button = find.byKey(const ValueKey('generate-primary-button'));
+      final buttonRect = tester.getRect(button);
+      final stageRect = tester.getRect(stage);
+      final builds = _BuildCounts();
+      addTearDown(builds.restore);
+      final drag = await tester.startGesture(stageRect.center);
+      const frame = Duration(milliseconds: 16);
+      for (final step in [-28.0, 28.0]) {
+        for (var i = 0; i < 12; i++) {
+          await drag.moveBy(Offset(0, step));
+          await tester.pump(frame);
+        }
+        expect(tester.getRect(button), buttonRect);
+        expect(tester.getRect(stage).top,
+            closeTo(stageRect.top - scroll.offset, 1));
+        expect(scroll.offset, step < 0 ? greaterThan(250) : closeTo(0, 1));
+      }
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect([builds.pages, builds.results, builds.editors, builds.headers],
+          [0, 0, 0, 0]);
+      final liveBlur = find.byWidgetPredicate(
+          (widget) => widget is BackdropFilter && widget.enabled);
+      expect(find.descendant(of: list, matching: liveBlur), findsNothing);
+      expect(
+          find.descendant(
+              of: find.byType(StudioBottomSurface), matching: liveBlur),
+          findsNothing);
+      // The top bar still softens scrolling content under the controls.
+      expect(liveBlur, findsWidgets);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('typing in either prompt leaves the page and image alone',
+      (tester) async {
+    await _mount(tester);
+    final fields = find.descendant(
+        of: find.byType(PromptEditorField), matching: find.byType(TextField));
+    expect(fields, findsNWidgets(2));
+    final builds = _BuildCounts();
+    addTearDown(builds.restore);
+    for (final field in [fields.first, fields.last]) {
+      for (var i = 1; i <= 4; i++) {
+        await tester.enterText(field, 'sky,'.substring(0, i));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    }
+    expect(vm.prompt, 'sky,');
+    expect(vm.negativePrompt, 'sky,');
+    expect([builds.pages, builds.backgrounds, builds.results], [0, 0, 0]);
+
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    await vm.updatePrompt('external edit');
+    await tester.pump();
+    expect(tester.widget<TextField>(fields.first).controller!.text,
+        'external edit');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'keyboard animation resizes the workspace without rebuilding editors',
+      (tester) async {
+    await _mount(tester);
+    addTearDown(tester.view.resetViewInsets);
+    final builds = _BuildCounts();
+    addTearDown(builds.restore);
+    final button = find.byKey(const ValueKey('generate-primary-button'));
+    expect(button, findsOneWidget);
+    for (final height in [48.0, 120.0, 210.0, 300.0, 210.0, 120.0, 48.0, 0.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: height);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(button, height > 0 ? findsNothing : findsOneWidget);
+    }
+    expect([builds.pages, builds.backgrounds, builds.editors], [0, 0, 0]);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets(
@@ -144,10 +254,13 @@ void main() {
     semantics.dispose();
     expect(vm.selectedResultTaskId, history.taskId);
 
+    final builds = _BuildCounts();
+    addTearDown(builds.restore);
     for (var step = 2; step <= 4; step++) {
       vm.receivePreview('streaming', _frame(step), step);
       await tester.pump();
     }
+    expect(builds.results, 0);
     expect(vm.selectedResultTaskId, history.taskId);
     expect(
         find.byKey(const ValueKey('result-workspace-preview')), findsNothing);
@@ -160,6 +273,10 @@ void main() {
     );
     expect((tester.widget<Image>(image).image as FileImage).file.path,
         historyImage.path);
+    vm.selectResult('streaming');
+    await tester.pump();
+    expect(find.text('流式预览 · 第 4 步'), findsOneWidget);
+    expect(_visiblePreviewBytes(tester), same(vm.streamPreviews['streaming']));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -315,6 +432,8 @@ class _BuildCounts {
   var pages = 0;
   var backgrounds = 0;
   var results = 0;
+  var editors = 0;
+  var headers = 0;
 
   _BuildCounts() {
     debugOnRebuildDirtyWidget = (element, builtOnce) {
@@ -322,6 +441,8 @@ class _BuildCounts {
       if (element.widget is GeneratePage) pages++;
       if (element.widget is StudioBackground) backgrounds++;
       if (element.widget is GenerationResultCard) results++;
+      if (element.widget is PromptEditorField) editors++;
+      if (element.widget is AppBar) headers++;
     };
   }
 

@@ -85,7 +85,9 @@ class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
   /// Preview frames change only the result viewport, not the creation draft.
   Listenable get previewUpdates => _previewUpdates;
 
-  /// 旧字段保留供页面兼容（当前选中占位的帧）。
+  /// 最近收到预览帧的任务，可能与用户正在查看的图片不同。
+  String? get previewTaskId => _previewTaskId;
+
   Uint8List? get streamPreviewBytes =>
       _previewTaskId == null ? null : streamPreviews[_previewTaskId];
   int? get streamPreviewStep =>
@@ -945,18 +947,18 @@ class GenerationViewModel extends ChangeNotifier implements PromptBoxAccessor {
     notifyListeners();
   }
 
-  Future<void> updatePrompt(String value) async {
+  Future<void> updatePrompt(String value, {bool notify = true}) async {
     prompt = value;
     _promptVersion++;
     await _manageSettings.setPromptDraft(value);
-    notifyListeners();
+    if (notify) notifyListeners();
   }
 
-  Future<void> updateNegativePrompt(String value) async {
+  Future<void> updateNegativePrompt(String value, {bool notify = true}) async {
     negativePrompt = value;
     _promptVersion++;
     await _manageSettings.setNegativePromptDraft(value);
-    notifyListeners();
+    if (notify) notifyListeners();
   }
 
   Future<void> updateInpaintPrompt(String value) async {

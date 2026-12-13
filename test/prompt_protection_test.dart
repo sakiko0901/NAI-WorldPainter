@@ -195,7 +195,7 @@ void main() {
   });
 
   testWidgets(
-      'EmphasisController renders protected ranges bold + highlighted with 1:1 text',
+      'protection only adds bold, independently of weight highlights and IME',
       (tester) async {
     EmphasisController.enabled.value = true;
     addTearDown(() => EmphasisController.enabled.value = false);
@@ -204,7 +204,10 @@ void main() {
       text: 'masterpiece, 1.3::blue hair::, 1girl',
     )..protectedRanges = const [
         ProtectedPromptRange(start: 0, end: 11, text: 'masterpiece'),
+        ProtectedPromptRange(start: 18, end: 27, text: 'blue hair'),
       ];
+    ctrl.value =
+        ctrl.value.copyWith(composing: const TextRange(start: 0, end: 11));
     addTearDown(ctrl.dispose);
 
     late TextSpan built;
@@ -216,7 +219,7 @@ void main() {
             built = ctrl.buildTextSpan(
               context: context,
               style: const TextStyle(fontSize: 14),
-              withComposing: false,
+              withComposing: true,
             );
             return const SizedBox();
           },
@@ -228,6 +231,13 @@ void main() {
     expect(children.map((s) => s.text).join(), ctrl.text);
     expect(children.first.text, 'masterpiece');
     expect(children.first.style?.fontWeight, FontWeight.w700);
-    expect(children.first.style?.backgroundColor, isNotNull);
+    expect(children.first.style?.backgroundColor, isNull);
+    expect(children.first.style?.color, isNull);
+    expect(children.first.style?.decoration, TextDecoration.underline);
+    final weighted = children.firstWhere((span) => span.text == 'blue hair');
+    expect(weighted.style?.fontWeight, FontWeight.w700);
+    expect(weighted.style?.backgroundColor, isNotNull);
+    expect(children.last.style?.backgroundColor, isNull);
+    expect(children.last.style?.fontWeight, isNull);
   });
 }

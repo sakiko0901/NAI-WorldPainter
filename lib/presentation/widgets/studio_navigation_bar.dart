@@ -13,11 +13,13 @@ import 'package:nai_huishi/presentation/widgets/studio_animated_icon.dart';
 class StudioBottomSurface extends StatelessWidget {
   final Widget child;
   final bool navigation;
+  final bool blurBackground;
   final Color? backgroundColor;
   const StudioBottomSurface(
       {super.key,
       required this.child,
       this.backgroundColor,
+      this.blurBackground = true,
       this.navigation = false});
 
   @override
@@ -25,12 +27,13 @@ class StudioBottomSurface extends StatelessWidget {
     final theme = Theme.of(context);
     final glass = FrostedTheme.of(context);
     final highContrast = MediaQuery.highContrastOf(context);
+    final blur = blurBackground && glass.blurEnabled && !highContrast;
     final surface = backgroundColor ?? theme.colorScheme.surface;
     if (navigation) {
       final tint = backgroundColor ?? theme.scaffoldBackgroundColor;
       return ClipRect(
           child: Stack(children: [
-        if (glass.blurEnabled && !highContrast)
+        if (blur)
           for (final pass in const [
             (sigma: 3.0, start: 0.0),
             (sigma: 9.0, start: .24)
@@ -75,7 +78,7 @@ class StudioBottomSurface extends StatelessWidget {
     }
     return ClipRect(
       child: BackdropFilter(
-        enabled: glass.blurEnabled && !highContrast,
+        enabled: blur,
         filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
         child: DecoratedBox(
           decoration: BoxDecoration(
@@ -156,6 +159,9 @@ class _StudioNavigationBarState extends State<StudioNavigationBar> {
     final highContrast = MediaQuery.highContrastOf(context);
     return StudioBottomSurface(
       navigation: true,
+      // On Create the navigation sits over the fixed action bar's safe area.
+      // Other destinations have moving content behind the navigation.
+      blurBackground: selected != AppDestination.create,
       backgroundColor: widget.backgroundColor,
       child: SafeArea(
         top: false,

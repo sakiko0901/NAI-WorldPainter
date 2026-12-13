@@ -144,6 +144,8 @@ class FrontendGenerationFake extends ChangeNotifier
   @override
   bool get supportsEffortToggle => false;
   @override
+  String? previewTaskId;
+  @override
   Uint8List? streamPreviewBytes;
   @override
   int? streamPreviewStep;
@@ -157,6 +159,7 @@ class FrontendGenerationFake extends ChangeNotifier
   final ChangeNotifier previewUpdates = ChangeNotifier();
 
   void receivePreview(String taskId, Uint8List bytes, int? step) {
+    previewTaskId = taskId;
     streamPreviews[taskId] = bytes;
     if (step != null) streamPreviewSteps[taskId] = step;
     streamPreviewBytes = bytes;
@@ -236,16 +239,17 @@ class FrontendGenerationFake extends ChangeNotifier
   @override
   Future<void> loadModels() async {}
   @override
-  Future<void> updatePrompt(String value) async {
+  Future<void> updatePrompt(String value, {bool notify = true}) async {
     prompt = value;
     version++;
-    notifyListeners();
+    if (notify) notifyListeners();
   }
 
   @override
-  Future<void> updateNegativePrompt(String value) async {
+  Future<void> updateNegativePrompt(String value, {bool notify = true}) async {
     negativePrompt = value;
-    notifyListeners();
+    version++;
+    if (notify) notifyListeners();
   }
 
   @override

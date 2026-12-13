@@ -61,40 +61,38 @@ class _SlowSelectionScrollState extends State<SlowSelectionScroll> {
     return rect;
   }
 
-  EditableTextState? _find(Offset point) {
-    EditableTextState? best;
-    double distance = double.infinity;
-    void visit(Element element) {
-      if (element.widget is IgnorePointer &&
-          (element.widget as IgnorePointer).ignoring) {
-        return;
-      }
-      if (element.widget is Offstage && (element.widget as Offstage).offstage) {
-        return;
-      }
-      if (element is StatefulElement && element.state is EditableTextState) {
-        final state = element.state as EditableTextState;
-        if (!state.widget.enableInteractiveSelection ||
-            state.widget.obscureText) {
-          return;
-        }
-        final render = state.renderEditable;
-        if (!render.attached || !render.hasSize) return;
+  EditableTextState? _find(PointerDownEvent event) {
+    bool eligible(EditableTextState state) =>
+        state.mounted &&
+        state.widget.enableInteractiveSelection &&
+        !state.widget.obscureText;
+
+    // Handles live in an overlay outside the editor's hit-test path.
+    final focused = FocusManager.instance.primaryFocus?.context
+        ?.findAncestorStateOfType<EditableTextState>();
+    if (focused != null &&
+        eligible(focused) &&
+        !focused.widget.controller.selection.isCollapsed) {
+      final render = focused.renderEditable;
+      if (render.attached && render.hasSize) {
         final rect = _visible(render);
-        if (rect.isEmpty || !rect.inflate(44).contains(point)) return;
-        // Prefer the active editor when a sheet overlaps the page underneath.
-        final d = (rect.center - point).distance -
-            (state.widget.focusNode.hasFocus ? 100000 : 0);
-        if (d < distance) {
-          distance = d;
-          best = state;
+        if (!rect.isEmpty && rect.inflate(44).contains(event.position)) {
+          return focused;
         }
       }
-      element.visitChildren(visit);
     }
 
-    (context as Element).visitChildren(visit);
-    return best;
+    // A normal touch only needs the editor under the pointer. Do not walk
+    // the entire navigator subtree each time the user starts a page drag.
+    final hits = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(hits, event.position, event.viewId);
+    for (final hit in hits.path) {
+      final target = hit.target;
+      if (target is! RenderEditable) continue;
+      final state = target.textSelectionDelegate;
+      if (state is EditableTextState && eligible(state)) return state;
+    }
+    return null;
   }
 
   void _route(PointerEvent event) {
@@ -106,7 +104,7 @@ class _SlowSelectionScrollState extends State<SlowSelectionScroll> {
       _pointer = event.pointer;
       _point = event.position;
       _start = event.position;
-      _editor = _find(event.position);
+      _editor = _find(event);
       _initial = _editor?.widget.controller.selection;
       if (_editor != null) {
         _timer =

@@ -504,7 +504,7 @@ class PromptTagFieldState extends State<PromptTagField>
     return null;
   }
 
-  Rect? _computeActiveProtectedBoxRect(
+  Offset? _removeButtonPosition(
     int index, {
     required double baseFontSize,
     required double extraLineHeight,
@@ -531,22 +531,22 @@ class PromptTagFieldState extends State<PromptTagField>
       runHeight: runHeight,
       textScaler: textScaler,
     );
-    if (lineRects.isEmpty) return null;
-
-    var union = lineRects.first;
-    for (var i = 1; i < lineRects.length; i++) {
-      union = union.expandToInclude(lineRects[i]);
-    }
     final origin = editable.localToGlobal(Offset.zero, ancestor: anchor);
-    final shifted = union.shift(origin);
-    final w = anchor.size.width;
-    final h = anchor.size.height;
-    final left = (shifted.left - 3.0).clamp(0.0, w);
-    final top = (shifted.top - 2.0).clamp(0.0, h);
-    final right = (shifted.right + 3.0).clamp(0.0, w);
-    final bottom = (shifted.bottom + 2.0).clamp(0.0, h);
-    if (right - left < 8.0 || bottom - top < 8.0) return null;
-    return Rect.fromLTRB(left, top, right, bottom);
+    final viewport =
+        (origin & editable.size).intersect(Offset.zero & anchor.size);
+    for (final line in lineRects) {
+      final visible = line.shift(origin).intersect(viewport);
+      if (visible.isEmpty) continue;
+      // Keep the small close action by the first visible line, even when the
+      // protected text wraps or its start has scrolled out of view.
+      // The trailing padding can contain the full-screen editor button.
+      final maxLeft = math.min(anchor.size.width - 32, viewport.right - 16);
+      return Offset(
+        (visible.right - 4).clamp(0.0, math.max(0.0, maxLeft)),
+        (visible.top - 24).clamp(0.0, math.max(0.0, anchor.size.height - 32)),
+      );
+    }
+    return null;
   }
 
   bool _isPointOnRemoveButton(Offset globalPosition) {
@@ -565,6 +565,7 @@ class PromptTagFieldState extends State<PromptTagField>
   }
 
   void _handleProtectedPointerDown(PointerDownEvent event) {
+    if (_activeProtectedIndex == null) return;
     if (event.kind == PointerDeviceKind.mouse &&
         event.buttons != 0 &&
         (event.buttons & kPrimaryButton) == 0) {
@@ -574,7 +575,7 @@ class PromptTagFieldState extends State<PromptTagField>
     if (_isPointOnRemoveButton(event.position)) return;
 
     final hit = _hitTestProtectedRange(event.position);
-    if (_activeProtectedIndex != null && hit != _activeProtectedIndex) {
+    if (hit != _activeProtectedIndex) {
       setState(() => _activeProtectedIndex = null);
     }
   }
@@ -1084,6 +1085,7 @@ class PromptTagFieldState extends State<PromptTagField>
   }
 
   void _reposition() {
+    if (_overlay == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _overlay?.markNeedsBuild();
     });
@@ -1537,20 +1539,15 @@ class PromptTagFieldState extends State<PromptTagField>
         (_hasChineseSegments || _translatingZhToEn);
 
     final activeProtectedIndex = _activeProtectedIndex;
-    final activeProtectedRect = activeProtectedIndex == null
+    final removePosition = activeProtectedIndex == null
         ? null
-        : _computeActiveProtectedBoxRect(
+        : _removeButtonPosition(
             activeProtectedIndex,
             baseFontSize: baseFontSize,
             extraLineHeight: metrics.extraHeight,
             runHeight: metrics.runHeight,
             textScaler: MediaQuery.textScalerOf(context),
           );
-    final anchorRender = _anchor.currentContext?.findRenderObject();
-    final anchorSize =
-        anchorRender is RenderBox && anchorRender.hasSize
-            ? anchorRender.size
-            : Size.zero;
 
     return TapRegion(
       groupId: _tapGroup,
@@ -1605,32 +1602,10 @@ class PromptTagFieldState extends State<PromptTagField>
                   ),
                 ),
               ),
-            if (activeProtectedRect != null) ...[
-              Positioned.fromRect(
-                rect: activeProtectedRect,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    key: const ValueKey('prompt-protected-border-box'),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.primary.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: theme.colorScheme.primary,
-                        width: 1.5,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            if (removePosition != null)
               Positioned(
-                left: (activeProtectedRect.right - 16.0).clamp(
-                  0.0,
-                  math.max(0.0, anchorSize.width - 32.0),
-                ),
-                top: (activeProtectedRect.top - 14.0).clamp(
-                  0.0,
-                  math.max(0.0, anchorSize.height - 32.0),
-                ),
+                left: removePosition.dx,
+                top: removePosition.dy,
                 child: TextFieldTapRegion(
                   groupId: _tapGroup,
                   child: Semantics(
@@ -1667,7 +1642,6 @@ class PromptTagFieldState extends State<PromptTagField>
                   ),
                 ),
               ),
-            ],
             if (showTranslatePill)
               Positioned(
                 right: 4,
